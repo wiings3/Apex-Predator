@@ -455,7 +455,9 @@ func on_damage(target: Animal, amount: float, attacker: Animal, kind: StringName
 	if target.is_player or (attacker and attacker.is_player):
 		if kind != &"drowning" and kind != &"stranded":
 			damage_number.emit(target.global_position, amount, target.is_player)
-	cue.emit(&"hit", target.global_position)
+	# Sound cue only for discrete hits involving the player (never per-tick drowning/stranding).
+	if (kind == &"bite" or kind == &"kick") and (target.is_player or (attacker and attacker.is_player)):
+		cue.emit(&"hit", target.global_position)
 
 
 func on_grapple_started(l) -> void:
@@ -469,7 +471,8 @@ func on_grapple_ended(l, reason: StringName) -> void:
 
 
 func on_roll_hit(l) -> void:
-	cue.emit(&"roll", l.victim.global_position)
+	if l.holder.is_player or l.victim.is_player:
+		cue.emit(&"roll", l.victim.global_position)
 
 
 func on_kick(_z: Animal, target: Animal) -> void:
