@@ -37,6 +37,7 @@ var running: bool = false
 
 var animals: Array[Animal] = []
 var carcasses: Array = []
+var graveyard: Array = []          # dead animal nodes, freed with the world
 var grapples: GrappleController
 var player: Crocodile
 var player_ctrl: PlayerController
@@ -383,10 +384,13 @@ func _purge_dead() -> void:
 		var a = animals[i]
 		if not a.alive:
 			animals.remove_at(i)
-			if a.is_player:
-				a.visible = false
-			else:
-				a.queue_free()
+			# Keep the node alive (hidden, inert) until the run is torn down, so AI
+			# memories/targets that still reference it read alive == false instead
+			# of touching a freed instance. Freed together with the run world.
+			a.visible = false
+			a.process_mode = Node.PROCESS_MODE_DISABLED
+			a.collision_layer = 0
+			graveyard.append(a)
 		else:
 			i += 1
 
@@ -479,3 +483,4 @@ func teardown() -> void:
 		grapples.clear()
 	animals.clear()
 	carcasses.clear()
+	graveyard.clear()
