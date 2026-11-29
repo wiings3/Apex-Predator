@@ -116,6 +116,12 @@ extends Resource
 @export_group("Feeding")
 @export var feed_range_bonus: float = 14.0
 
+@export_group("AI")
+## Spec 7.4: "Rival may attack a smaller croc outside home if viable prey".
+@export var rivals_hunt_smaller_crocs: bool = true
+## Interpretation flag: only hunt a smaller croc when no viable fish/herbivore is remembered.
+@export var croc_prey_last_resort: bool = true
+
 @export_group("Perception")
 @export var perception_interval: float = 0.2
 @export var scan_factor: float = 1.30

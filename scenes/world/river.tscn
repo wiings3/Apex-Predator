@@ -1,0 +1,9 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/river_terrain.gd" id="1_s"]
+[ext_resource type="Resource" path="res://resources/balance/balance.tres" id="2_b"]
+
+[node name="River" type="Node2D"]
+z_index = -10
+script = ExtResource("1_s")
+cfg = ExtResource("2_b")

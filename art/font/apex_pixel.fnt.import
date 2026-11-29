@@ -1,0 +1,17 @@
+[remap]
+
+importer="font_data_bmfont"
+type="FontFile"
+uid="uid://cxtsexwowje3s"
+path="res://.godot/imported/apex_pixel.fnt-e12cc43372980d768c9321774cb1be22.fontdata"
+
+[deps]
+
+source_file="res://art/font/apex_pixel.fnt"
+dest_files=["res://.godot/imported/apex_pixel.fnt-e12cc43372980d768c9321774cb1be22.fontdata"]
+
+[params]
+
+fallbacks=[]
+compress=true
+scaling_mode=2
