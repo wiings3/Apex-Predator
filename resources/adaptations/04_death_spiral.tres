@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="AdaptationData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/adaptation_data.gd" id="1_s"]
+
+[resource]
+script = ExtResource("1_s")
+id = &"death_spiral"
+display_name = "Death Spiral"
+description = "Death roll damage x1.65 -> x2.05.\nRoll stamina damage 12 -> 18."
+stat_pct = {
+
+}
+action = {
+"roll_damage_mult": 2.05,
+"roll_stamina_damage": 18.0
+}

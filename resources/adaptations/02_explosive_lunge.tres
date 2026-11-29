@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="AdaptationData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/adaptation_data.gd" id="1_s"]
+
+[resource]
+script = ExtResource("1_s")
+id = &"explosive_lunge"
+display_name = "Explosive Lunge"
+description = "Lunge speed x2.75 -> x3.40.\nTradeoff: lunge cost 18 -> 22 stamina."
+stat_pct = {
+
+}
+action = {
+"lunge_speed_mult": 3.4,
+"lunge_cost": 22.0
+}

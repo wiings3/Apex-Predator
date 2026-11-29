@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="AdaptationData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/adaptation_data.gd" id="1_s"]
+
+[resource]
+script = ExtResource("1_s")
+id = &"silent_water"
+display_name = "Silent Water"
+description = "Submerged visibility to herbivores 0.22 -> 0.13.\nSubmerged speed x0.80 -> x0.90."
+stat_pct = {
+
+}
+action = {
+"submerged_vis_herbivore": 0.13,
+"submerged_speed_mult": 0.9
+}

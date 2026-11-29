@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="GrowthStage" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/growth_stage.gd" id="1_s"]
+
+[resource]
+script = ExtResource("1_s")
+stage_name = "SUBADULT"
+xp_threshold = 45
+max_hp = 80.0
+max_stamina = 100.0
+grip = 60.0
+resistance = 55.0
+bite_damage = 17.0
+water_speed = 88.0
+land_speed = 51.0
+acceleration = 370.0
+turn_rate = 550.0
+radius = 7.0
+snout_offset = 10.0
+bite_reach = 11.0
+stamina_regen = 16.0
+sprite_size = Vector2i(24, 10)

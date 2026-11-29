@@ -1,0 +1,35 @@
+[gd_resource type="Resource" script_class="SpeciesProfile" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/species_profile.gd" id="1_s"]
+
+[resource]
+script = ExtResource("1_s")
+species = &"croc"
+display_name = "Dominant crocodile"
+max_hp = 245.0
+max_stamina = 150.0
+grip = 165.0
+resistance = 180.0
+bite_damage = 32.0
+water_speed = 88.0
+land_speed = 45.0
+acceleration = 280.0
+turn_rate = 340.0
+radius = 15.0
+snout_offset = 20.0
+bite_reach = 14.0
+stamina_regen = 16.0
+awareness = 120.0
+food_xp = 48
+food_hp = 25.0
+food_stamina = 35.0
+feed_time = 1.5
+is_boss = true
+home_radius = 135.0
+telegraph_time = 0.36
+bite_windup = 0.28
+bite_recovery = 0.55
+miss_recovery = 0.8
+counter_struggle_holder_drain = 18.0
+max_pursuit_from_home = 190.0
+max_pursuit_inland = 35.0

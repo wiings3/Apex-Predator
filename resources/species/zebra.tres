@@ -1,0 +1,26 @@
+[gd_resource type="Resource" script_class="SpeciesProfile" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/species_profile.gd" id="1_s"]
+
+[resource]
+script = ExtResource("1_s")
+species = &"zebra"
+display_name = "Zebra"
+max_hp = 54.0
+max_stamina = 95.0
+grip = 0.0
+resistance = 68.0
+bite_damage = 0.0
+water_speed = 27.0
+land_speed = 85.0
+acceleration = 340.0
+turn_rate = 480.0
+radius = 8.0
+snout_offset = 0.0
+bite_reach = 0.0
+stamina_regen = 14.0
+awareness = 72.0
+food_xp = 32
+food_hp = 18.0
+food_stamina = 25.0
+feed_time = 1.3

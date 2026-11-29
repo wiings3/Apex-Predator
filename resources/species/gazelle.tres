@@ -1,0 +1,26 @@
+[gd_resource type="Resource" script_class="SpeciesProfile" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/species_profile.gd" id="1_s"]
+
+[resource]
+script = ExtResource("1_s")
+species = &"gazelle"
+display_name = "Gazelle"
+max_hp = 25.0
+max_stamina = 65.0
+grip = 0.0
+resistance = 18.0
+bite_damage = 0.0
+water_speed = 32.0
+land_speed = 122.0
+acceleration = 520.0
+turn_rate = 720.0
+radius = 5.0
+snout_offset = 0.0
+bite_reach = 0.0
+stamina_regen = 13.0
+awareness = 105.0
+food_xp = 18
+food_hp = 10.0
+food_stamina = 18.0
+feed_time = 0.9

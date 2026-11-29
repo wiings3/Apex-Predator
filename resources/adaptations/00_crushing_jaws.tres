@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="AdaptationData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/adaptation_data.gd" id="1_s"]
+
+[resource]
+script = ExtResource("1_s")
+id = &"crushing_jaws"
+display_name = "Crushing Jaws"
+description = "Bite damage +25% of stage base.\nAlso raises death roll damage."
+stat_pct = {
+"bite_damage": 0.25
+}
+action = {
+
+}

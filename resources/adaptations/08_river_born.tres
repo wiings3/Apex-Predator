@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="AdaptationData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/adaptation_data.gd" id="1_s"]
+
+[resource]
+script = ExtResource("1_s")
+id = &"river_born"
+display_name = "River Born"
+description = "Water speed +18% of stage base.\nTradeoff: land speed -10% of stage base."
+stat_pct = {
+"water_speed": 0.18,
+"land_speed": -0.1
+}
+action = {
+
+}

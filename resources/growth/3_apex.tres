@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="GrowthStage" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/growth_stage.gd" id="1_s"]
+
+[resource]
+script = ExtResource("1_s")
+stage_name = "APEX"
+xp_threshold = 210
+max_hp = 195.0
+max_stamina = 140.0
+grip = 175.0
+resistance = 155.0
+bite_damage = 39.0
+water_speed = 89.0
+land_speed = 45.0
+acceleration = 300.0
+turn_rate = 390.0
+radius = 13.0
+snout_offset = 18.0
+bite_reach = 13.0
+stamina_regen = 18.0
+sprite_size = Vector2i(42, 18)

@@ -1,0 +1,34 @@
+[gd_resource type="Resource" script_class="SpeciesProfile" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/species_profile.gd" id="1_s"]
+
+[resource]
+script = ExtResource("1_s")
+species = &"croc"
+display_name = "Rival crocodile"
+max_hp = 100.0
+max_stamina = 110.0
+grip = 78.0
+resistance = 80.0
+bite_damage = 20.0
+water_speed = 82.0
+land_speed = 48.0
+acceleration = 340.0
+turn_rate = 480.0
+radius = 9.0
+snout_offset = 13.0
+bite_reach = 12.0
+stamina_regen = 16.0
+awareness = 92.0
+food_xp = 48
+food_hp = 25.0
+food_stamina = 35.0
+feed_time = 1.5
+home_radius = 110.0
+telegraph_time = 0.3
+bite_windup = 0.22
+bite_recovery = 0.38
+miss_recovery = 0.55
+counter_struggle_holder_drain = 14.0
+max_pursuit_from_home = 160.0
+max_pursuit_inland = 45.0

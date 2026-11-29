@@ -1,0 +1,347 @@
+class_name Animal
+extends CharacterBody2D
+## Common living-animal data and physics (spec 1.1, 4.2, 5.6).
+## Owns health, stamina, facing, terrain, detection memory and locomotion.
+## Controllers (player input or AI) only write intents; they never hold stats.
+
+signal damaged(animal: Animal, amount: float, attacker: Animal, kind: StringName)
+signal died(animal: Animal)
+
+const C_FLASH := Color(1, 1, 1, 1)
+
+var entity_id: int = 0
+var species: StringName = &"fish"
+var profile: SpeciesProfile
+var is_player: bool = false
+var is_boss: bool = false
+var eco  # Ecosystem (untyped to avoid cyclic class refs)
+var cfg: BalanceConfig
+
+# Runtime stats (copied/calculated per instance; profiles are never mutated)
+var max_hp: float = 1.0
+var max_stamina: float = 1.0
+var grip: float = 0.0
+var resistance: float = 1.0
+var bite_damage: float = 0.0
+var water_speed: float = 0.0
+var land_speed: float = 0.0
+var acceleration: float = 100.0
+var turn_rate: float = 360.0
+var radius: float = 3.0
+var snout_offset: float = 0.0
+var bite_reach: float = 0.0
+var stamina_regen: float = 10.0
+var awareness: float = 50.0
+var regen_delay: float = 0.5
+
+var hp: float = 1.0
+var stamina: float = 1.0
+var alive: bool = true
+var facing: float = 0.0          # radians, 0 = +X
+var terrain: int = TerrainQuery.DEEP
+var submerged: bool = false
+
+## Desired movement as world-space velocity (px/s) requested by the controller.
+var desired_velocity: Vector2 = Vector2.ZERO
+## Desired facing (radians) requested by controller; null-equivalent when NAN.
+var desired_facing: float = NAN
+var move_mult: float = 1.0        # action-state movement multiplier
+var turn_mult: float = 1.0
+var facing_locked: bool = false
+var motion_locked: bool = false   # e.g. grapple victim / feeding / roll
+var override_velocity: Variant = null  # Vector2 when an action drives movement (lunge)
+
+var since_stamina_spend: float = 99.0
+var deep_time: float = 0.0        # continuous time in deep water (drowning)
+var grapple = null                # GrappleLink when held or holding
+var last_holder: Animal = null
+var last_holder_release_time: float = -99.0
+var last_damage_kind: StringName = &""
+var last_damage_species: String = ""
+var killed_by_player: bool = false
+var fleeing: bool = false         # herbivore/fish exhaustion rule
+var exhausted: bool = false
+var flash_time: float = 0.0
+var hp_bar_time: float = 0.0
+var anim_time: float = 0.0
+var think_offset: int = 0
+
+## Perception memory: id -> {"animal", "pos" (last observed), "seen" (sim time), "forced_until"}
+var memory: Dictionary = {}
+
+var sprite: Sprite2D
+var overlay: Node2D
+var controller = null             # PlayerController / *AI node driving intents
+
+
+# Default grapple/death hooks for non-crocodile animals; Crocodile overrides.
+func on_grapple_start_victim(link) -> void:
+	grapple = link
+	if controller and controller.has_method("on_grabbed"):
+		controller.on_grabbed()
+
+
+func on_grapple_start_holder(link) -> void:
+	grapple = link
+
+
+func on_grapple_end(_link, _was_holder: bool) -> void:
+	grapple = null
+	if alive and controller and controller.has_method("on_released"):
+		controller.on_released()
+
+
+func on_hit_interrupt(_kind: StringName) -> void:
+	pass
+
+
+func on_death() -> void:
+	pass
+
+
+func init_animal(p_eco, p_id: int, p_profile: SpeciesProfile) -> void:
+	eco = p_eco
+	cfg = p_eco.cfg
+	entity_id = p_id
+	profile = p_profile
+	if profile:
+		species = profile.species
+		is_boss = profile.is_boss
+		max_hp = profile.max_hp
+		max_stamina = profile.max_stamina
+		grip = profile.grip
+		resistance = profile.resistance
+		bite_damage = profile.bite_damage
+		water_speed = profile.water_speed
+		land_speed = profile.land_speed
+		acceleration = profile.acceleration
+		turn_rate = profile.turn_rate
+		radius = profile.radius
+		snout_offset = profile.snout_offset
+		bite_reach = profile.bite_reach
+		stamina_regen = profile.stamina_regen
+		awareness = profile.awareness
+	regen_delay = cfg.regen_delay
+	hp = max_hp
+	stamina = max_stamina
+	think_offset = p_id % 12
+	collision_layer = 2
+	collision_mask = 1
+	motion_mode = CharacterBody2D.MOTION_MODE_FLOATING
+	_build_collision()
+	terrain = TerrainQuery.at(global_position)
+
+
+func _build_collision() -> void:
+	var cs = get_node_or_null("Body") as CollisionShape2D
+	if cs == null:
+		cs = CollisionShape2D.new()
+		cs.name = "Body"
+		add_child(cs)
+	var c = CircleShape2D.new()
+	c.radius = radius
+	cs.shape = c
+	sprite = get_node_or_null("Sprite") as Sprite2D
+	overlay = get_node_or_null("Overlay") as Node2D
+
+
+func set_radius(r: float) -> void:
+	radius = r
+	var cs = get_node_or_null("Body") as CollisionShape2D
+	if cs and cs.shape is CircleShape2D:
+		(cs.shape as CircleShape2D).radius = r
+
+
+# ---------------------------------------------------------------- queries
+func is_croc() -> bool:
+	return species == &"croc"
+
+
+func is_herbivore() -> bool:
+	return species == &"gazelle" or species == &"zebra"
+
+
+func is_fish() -> bool:
+	return species == &"fish"
+
+
+func facing_vec() -> Vector2:
+	return Vector2.from_angle(facing)
+
+
+func snout_pos() -> Vector2:
+	return global_position + facing_vec() * snout_offset
+
+
+func hp_frac() -> float:
+	return hp / max_hp if max_hp > 0 else 0.0
+
+
+func is_held() -> bool:
+	return grapple != null and grapple.victim == self
+
+
+func is_holding() -> bool:
+	return grapple != null and grapple.holder == self
+
+
+## Maximum locomotion speed on current terrain (surfaced base unless asked otherwise).
+func terrain_max_speed(include_submerge: bool = true) -> float:
+	match species:
+		&"fish":
+			return water_speed if terrain != TerrainQuery.LAND else 0.0
+		&"gazelle", &"zebra":
+			if terrain == TerrainQuery.LAND:
+				return land_speed
+			if terrain == TerrainQuery.SHALLOW:
+				return land_speed * cfg.herbivore_shallow_mult
+			return water_speed
+		_:
+			var s = land_speed if terrain == TerrainQuery.LAND else water_speed
+			if include_submerge and submerged:
+				s *= submerged_speed_mult()
+			return s
+
+
+func submerged_speed_mult() -> float:
+	return cfg.submerged_speed_mult
+
+
+func current_speed() -> float:
+	return velocity.length()
+
+
+## Overridden by Crocodile.
+func is_lunging() -> bool:
+	return false
+
+
+func action_name() -> String:
+	return "FREE"
+
+
+# ---------------------------------------------------------------- stamina
+func spend_stamina(amount: float) -> void:
+	if amount <= 0.0:
+		return
+	stamina = maxf(0.0, stamina - amount)
+	since_stamina_spend = 0.0
+
+
+func can_regen() -> bool:
+	return grapple == null
+
+
+func tick_stamina(dt: float) -> void:
+	since_stamina_spend += dt
+	if since_stamina_spend >= regen_delay and can_regen():
+		stamina = minf(max_stamina, stamina + stamina_regen * dt)
+
+
+# ---------------------------------------------------------------- damage
+func on_damaged(amount: float, attacker: Animal, kind: StringName) -> void:
+	flash_time = 0.08
+	if attacker and attacker.is_player:
+		hp_bar_time = cfg.npc_bar_time
+	if attacker:
+		remember_forced(attacker)
+	damaged.emit(self, amount, attacker, kind)
+
+
+func remember_forced(a: Animal) -> void:
+	memory[a.entity_id] = {"animal": a, "pos": a.global_position, "seen": eco.sim_time, "forced_until": eco.sim_time + cfg.attacked_memory_time}
+
+
+# ---------------------------------------------------------------- per-tick
+## Common simulation that is not controller-specific: stamina, drowning, flopping.
+func tick_common(dt: float) -> void:
+	terrain = TerrainQuery.at(global_position)
+	tick_stamina(dt)
+	if flash_time > 0.0:
+		flash_time -= dt
+	if hp_bar_time > 0.0:
+		hp_bar_time -= dt
+	anim_time += dt
+	# drowning (spec 5.4): land herbivores in deep water, held or free
+	if is_herbivore() and terrain == TerrainQuery.DEEP:
+		deep_time += dt
+		if deep_time >= cfg.drown_delay:
+			stamina = maxf(0.0, stamina - cfg.drown_stamina * dt)
+			since_stamina_spend = 0.0
+			var credit: Animal = null
+			if grapple and grapple.victim == self:
+				credit = grapple.holder
+			elif last_holder and eco.sim_time - last_holder_release_time <= 5.0:
+				credit = last_holder
+			CombatResolver.apply_damage(self, cfg.drown_hp * dt, credit, &"drowning")
+	else:
+		deep_time = 0.0
+	# fish stranded on land (spec 6.1)
+	if alive and is_fish() and terrain == TerrainQuery.LAND and grapple == null:
+		CombatResolver.apply_damage(self, cfg.fish_land_hp * dt, null, &"stranded")
+
+
+## Integrate velocity toward desired velocity and rotate facing (spec 4.2).
+func tick_locomotion(dt: float) -> void:
+	if not alive:
+		return
+	if override_velocity != null:
+		velocity = override_velocity
+	elif motion_locked:
+		velocity = Vector2.ZERO
+	else:
+		var target = desired_velocity * move_mult
+		var cap = terrain_max_speed() * move_mult
+		if is_fish() and terrain == TerrainQuery.LAND:
+			cap = cfg.fish_flop_speed
+		if target.length() > cap:
+			target = target.normalized() * cap
+		var rate = acceleration if target.length_squared() > 0.0001 else acceleration * cfg.decel_factor
+		velocity = velocity.move_toward(target, rate * dt)
+	if not facing_locked and not is_nan(desired_facing):
+		var max_turn = deg_to_rad(turn_rate * turn_mult) * dt
+		var diff = wrapf(desired_facing - facing, -PI, PI)
+		facing = wrapf(facing + clampf(diff, -max_turn, max_turn), -PI, PI)
+
+
+func apply_motion(dt: float) -> void:
+	if not alive:
+		return
+	# No static obstacles exist inside the MVP map; the world boundary is the only
+	# blocker, so integrate directly (deterministic, physics-space independent).
+	if velocity.length_squared() > 0.0:
+		global_position += velocity * dt
+	var clamped = TerrainQuery.clamp_to_world(global_position, radius)
+	if clamped != global_position:
+		global_position = clamped
+	terrain = TerrainQuery.at(global_position)
+
+
+# ---------------------------------------------------------------- visuals
+## Flat palette colour for this animal's white silhouette sprite.
+func base_color() -> Color:
+	match species:
+		&"fish": return Palette.BLUE
+		&"gazelle": return Palette.TAN
+		&"zebra": return Palette.CREAM
+		_: return Palette.GREEN if is_player else Palette.OLIVE
+
+
+func update_visual() -> void:
+	if sprite == null:
+		return
+	sprite.rotation = facing
+	var moving = velocity.length() > 4.0
+	if sprite.hframes > 1:
+		var fr = 0
+		if moving:
+			fr = int(anim_time * 7.0) % 2
+		sprite.frame = fr
+	var m = base_color()
+	if submerged:
+		m = Color(Palette.BLUE, 0.45)
+	if flash_time > 0.0:
+		m = Palette.CREAM
+	sprite.modulate = m
+	if overlay:
+		overlay.queue_redraw()
