@@ -20,7 +20,7 @@ func _ready() -> void:
 	theme = UITheme.get_theme()
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	var dim = ColorRect.new()
-	dim.color = Color(0, 0, 0, 0.8)
+	dim.color = Palette.BLACK
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(dim)
 	var title = UITheme.label("PAUSED", UITheme.CREAM, HORIZONTAL_ALIGNMENT_CENTER)

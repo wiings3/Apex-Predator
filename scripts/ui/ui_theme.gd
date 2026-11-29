@@ -2,12 +2,12 @@ class_name UITheme
 extends RefCounted
 ## Minimal flat pixel UI theme (spec 2.1, 9). Palette colors only.
 
-const CREAM := Color("#E6E4D6")
-const MUTED := Color("#777C76")
-const RED := Color("#C65D4F")
-const AMBER := Color("#E0B76D")
-const STAMINA := Color("#75A8B3")
-const BLACK := Color("#000000")
+const CREAM := Palette.CREAM
+const MUTED := Palette.MUTED
+const RED := Palette.RED
+const AMBER := Palette.AMBER
+const STAMINA := Palette.BLUE
+const BLACK := Palette.BLACK
 const FONT_SIZE := 11  # bitmap font line height (7 px caps)
 
 static var _theme: Theme

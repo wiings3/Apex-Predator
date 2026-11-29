@@ -29,7 +29,7 @@ func setup(p_eco, dead: Animal) -> void:
 		sprite.hframes = dead.sprite.hframes
 		sprite.frame = 0
 		sprite.rotation = dead.facing
-		sprite.modulate = Color(0.55, 0.5, 0.48, 0.9)
+		sprite.modulate = Palette.MUTED
 		add_child(sprite)
 
 

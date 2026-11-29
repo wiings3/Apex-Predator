@@ -13,7 +13,7 @@ func _ready() -> void:
 	theme = UITheme.get_theme()
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	var dim = ColorRect.new()
-	dim.color = Color(0, 0, 0, 0.85)
+	dim.color = Palette.BLACK
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(dim)
 	l_title = UITheme.label("", UITheme.AMBER, HORIZONTAL_ALIGNMENT_CENTER)

@@ -89,7 +89,7 @@ resources/species/*.tres         one profile per NPC species (spec 6.1)
 resources/growth/*.tres          player stages (spec 4.3)
 resources/adaptations/*.tres     the ten adaptations (spec 8.2)
 resources/balance/balance.tres   every other numeric constant
-art/                             original generated pixel sprites + 5x7 pixel font
+art/                             original 1-bit sprite pack (white silhouettes, tinted from scripts/ui/palette.gd) + 5x7 pixel font
 tools/gen_*.py                   regenerate baseline data / art / font (Python 3 + Pillow)
 ```
 
@@ -108,5 +108,6 @@ Everything in spec sections 1–12 for the MVP milestone. Nothing from the 12.2 
 - **Movement integration.** Bodies are `CharacterBody2D`, but motion is integrated directly (position += velocity·dt, clamped to world bounds) instead of `move_and_collide`. The MVP map has no static obstacles inside the world, so the observable behaviour is the same, and it keeps the simulation deterministic and testable headless.
 - **UI built in code.** Each UI scene is a root node plus a script that builds its children. Layout numbers are in those scripts, not in the editor tree.
 - **Smaller crocodiles as rival prey.** Spec 7.4 says rivals *may* attack a smaller croc outside home if it is viable prey. With the literal rule, an idle juvenile at the spawn point was killed by rival #1 within 8–10 s in 3 of 4 seeds. The implementation treats a smaller croc as **last-resort prey**: it is hunted only when no viable fish or herbivore is remembered, and it is subject to the hunt cooldown and chase limits. Two flags in `balance.tres` control this (`rivals_hunt_smaller_crocs`, `croc_prey_last_resort`). Territorial defence within 80 px of home is unchanged.
+- **Visual style.** Retro 1-bit look: pure black background, a 10-colour palette (`scripts/ui/palette.gd`), line-art river, hairline HUD bars. The sprite pack is original, drawn by `tools/gen_art.py`; it takes style cues from public CC0 1-bit packs but contains none of their files. Controls are not shown on screen by default; turn them on from the pause menu.
 - **Audio.** Tiny procedurally generated blips (snap, hit, splash, consume, level-up, roll). No music.
 - **Visual acceptance.** Screenshots were taken with Mesa llvmpipe under Xvfb. Nobody has played it interactively with a mouse and keyboard yet (see TEST_REPORT).
