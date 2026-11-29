@@ -6,6 +6,7 @@ signal menu_requested
 
 var l_title: Label
 var l_body: Label
+var l_vals: Label
 
 
 func _ready() -> void:
@@ -19,11 +20,15 @@ func _ready() -> void:
 	l_title.position = Vector2(0, 40)
 	l_title.size = Vector2(640, 11)
 	add_child(l_title)
-	l_body = UITheme.label("")
-	l_body.position = Vector2(180, 62)
-	l_body.size = Vector2(300, 200)
-	l_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l_body = UITheme.label("", UITheme.MUTED)
+	l_body.position = Vector2(170, 62)
+	l_body.size = Vector2(100, 200)
 	add_child(l_body)
+	l_vals = UITheme.label("")
+	l_vals.position = Vector2(274, 62)
+	l_vals.size = Vector2(250, 200)
+	l_vals.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	add_child(l_vals)
 	var row = HBoxContainer.new()
 	row.position = Vector2(220, 300)
 	row.size = Vector2(200, 0)
@@ -45,20 +50,26 @@ func open(victory: bool, eco) -> void:
 	var secs = int(floor(eco.sim_time))
 	var g = eco.growth
 	var pc: Dictionary = eco.player_consumed
-	var lines = []
-	lines.append("Survived       %02d:%02d" % [secs / 60, secs % 60])
-	lines.append("Stage          %s" % g.stage().stage_name)
-	lines.append("Total XP       %d" % g.xp)
-	lines.append("Fish eaten     %d" % pc.get("fish", 0))
-	lines.append("Gazelle eaten  %d" % pc.get("gazelle", 0))
-	lines.append("Zebra eaten    %d" % pc.get("zebra", 0))
-	lines.append("Rivals eaten   %d" % pc.get("rival_croc", 0))
-	lines.append("Prey killed    %d" % eco.player_kills)
-	lines.append("Dominant croc  %s" % ("DEFEATED" if victory else ("alive, HP %d/%d" % [roundi(eco.boss.hp), roundi(eco.boss.max_hp)] if eco.boss else "-")))
+	var rows = []
+	rows.append(["Survived", "%02d:%02d" % [secs / 60, secs % 60]])
+	rows.append(["Stage", g.stage().stage_name])
+	rows.append(["Total XP", str(g.xp)])
+	rows.append(["Fish eaten", str(pc.get("fish", 0))])
+	rows.append(["Gazelle eaten", str(pc.get("gazelle", 0))])
+	rows.append(["Zebra eaten", str(pc.get("zebra", 0))])
+	rows.append(["Rivals eaten", str(pc.get("rival_croc", 0))])
+	rows.append(["Prey killed", str(eco.player_kills)])
+	rows.append(["Dominant croc", "DEFEATED" if victory else ("alive, HP %d/%d" % [roundi(eco.boss.hp), roundi(eco.boss.max_hp)] if eco.boss else "-")])
 	var ad = eco.adaptations.names()
-	lines.append("Adaptations    %s" % (", ".join(ad) if ad.size() > 0 else "none"))
-	lines.append("Seed           %d" % eco.seed_value)
+	rows.append(["Seed", str(eco.seed_value)])
 	if not victory:
-		lines.append("Death cause    %s" % eco.death_cause)
-	l_body.text = "\n".join(lines)
+		rows.append(["Death cause", eco.death_cause])
+	rows.append(["Adaptations", ", ".join(ad) if ad.size() > 0 else "none"])
+	var ks = []
+	var vs = []
+	for r in rows:
+		ks.append(r[0])
+		vs.append(r[1])
+	l_body.text = "\n".join(ks)
+	l_vals.text = "\n".join(vs)
 	visible = true

@@ -128,6 +128,7 @@ func force_surface() -> void:
 func request_submerge_toggle() -> bool:
 	if submerged:
 		submerged = false
+		eco.cue.emit(&"splash", global_position)
 		return true
 	if act != Act.FREE:
 		_fail("Busy")
@@ -136,6 +137,7 @@ func request_submerge_toggle() -> bool:
 		_fail("Shallow water" if terrain == TerrainQuery.SHALLOW else "Not in water")
 		return false
 	submerged = true
+	eco.cue.emit(&"splash", global_position)
 	return true
 
 
@@ -379,6 +381,7 @@ func tick_action(dt: float) -> void:
 func _resolve_bite() -> void:
 	var target = CombatResolver.bite_query(self)
 	snap_time = 0.12
+	eco.cue.emit(&"snap", global_position)
 	if target == null:
 		miss_snap = true
 		npc_sequence_missed = true

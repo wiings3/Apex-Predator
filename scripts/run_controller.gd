@@ -24,6 +24,7 @@ var pending_growth_notice: String = ""
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	get_window().min_size = Vector2i(640, 360)
 	world_holder.process_mode = Node.PROCESS_MODE_PAUSABLE
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--seed="):
@@ -60,6 +61,7 @@ func start_run() -> void:
 	world = RUN_WORLD.instantiate()
 	world_holder.add_child(world)
 	world.start_run(forced_seed if OS.is_debug_build() else -1)
+	world.player_ctrl.clear_latches()   # the click that started the run must not bite
 	world.player_died.connect(_on_player_died)
 	world.boss_died.connect(_on_boss_died)
 	world.growth.milestones_queued.connect(_on_milestones)
@@ -178,6 +180,8 @@ func _on_cue(kind: StringName, _pos: Vector2) -> void:
 		&"hit": sfx.play(&"hit")
 		&"roll": sfx.play(&"roll")
 		&"kick": sfx.play(&"hit")
+		&"snap": sfx.play(&"snap")
+		&"splash": sfx.play(&"splash")
 
 
 # ---------------------------------------------------------------- input

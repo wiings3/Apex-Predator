@@ -184,6 +184,8 @@ func think() -> void:
 				continue
 			if o.is_croc():
 				continue
+			if boss and o.species == &"zebra":
+				continue   # spec 7.5: the dominant croc eats fish/gazelle
 			var p = Perception.known_pos(c, c.memory[id])
 			if not _within_limits(p):
 				continue
