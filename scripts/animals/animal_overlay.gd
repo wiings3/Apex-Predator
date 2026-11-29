@@ -2,11 +2,11 @@ extends Node2D
 ## Unrotated per-animal feedback layer (spec 2.2): telegraph brackets, recovery
 ## outline, grapple link, NPC HP bar, feeding progress, tail marker, ripples.
 
-const AMBER := Color("#E0B76D")
-const MUTED := Color("#777C76")
-const CREAM := Color("#E6E4D6")
-const RED := Color("#C65D4F")
-const RIPPLE := Color("#3d6a7c")
+const AMBER := Palette.AMBER
+const MUTED := Palette.MUTED
+const CREAM := Palette.CREAM
+const RED := Palette.RED
+const RIPPLE := Palette.BLUE
 
 
 func _process(_d: float) -> void:
@@ -70,8 +70,8 @@ func _draw() -> void:
 		if croc.act == Crocodile.Act.FEEDING and croc.act_duration > 0.0:
 			var w = 12
 			var f = clampf(croc.feed_progress / croc.act_duration, 0.0, 1.0)
-			draw_rect(Rect2(-w / 2, -a.radius - 7, w, 2), Color(0, 0, 0, 1))
-			draw_rect(Rect2(-w / 2, -a.radius - 7, int(w * f), 2), AMBER)
+			draw_rect(Rect2(-w / 2, -a.radius - 7, w, 1), MUTED)
+			draw_rect(Rect2(-w / 2, -a.radius - 7, int(w * f), 1), AMBER)
 	# zebra kick windup
 	if a.species == &"zebra":
 		var kicking = false
@@ -93,5 +93,5 @@ func _draw() -> void:
 		if show:
 			var w2 = int(maxf(10.0, a.radius * 2.0 + 4.0))
 			var y = -int(a.radius) - 5
-			draw_rect(Rect2(-w2 / 2, y, w2, 2), Color(0.1, 0.1, 0.1, 1))
-			draw_rect(Rect2(-w2 / 2, y, int(w2 * a.hp_frac()), 2), RED)
+			draw_rect(Rect2(-w2 / 2, y, w2, 1), MUTED)
+			draw_rect(Rect2(-w2 / 2, y, int(w2 * a.hp_frac()), 1), RED)

@@ -33,40 +33,43 @@ func _ready() -> void:
 	theme = UITheme.get_theme()
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	l_hp = _lbl(Vector2(116, 5))
-	l_st = _lbl(Vector2(116, 15))
-	l_xp = _lbl(Vector2(116, 25))
-	l_goal = UITheme.label("DEFEAT THE DOMINANT CROCODILE", UITheme.MUTED, HORIZONTAL_ALIGNMENT_RIGHT)
-	l_goal.position = Vector2(332, 5)
-	l_goal.size = Vector2(300, 11)
+	# Minimal HUD: three hairline bars + one muted stage/XP readout, timer top-right.
+	l_hp = _lbl(Vector2(-200, -200))
+	l_st = _lbl(Vector2(-200, -200))
+	l_hp.visible = false
+	l_st.visible = false
+	l_xp = _lbl(Vector2(72, 4))
+	l_xp.add_theme_color_override("font_color", Palette.MUTED)
+	l_goal = UITheme.label("", Palette.MUTED)
+	l_goal.visible = false
 	add_child(l_goal)
-	l_timer = UITheme.label("00:00", UITheme.CREAM, HORIZONTAL_ALIGNMENT_RIGHT)
-	l_timer.position = Vector2(332, 16)
-	l_timer.size = Vector2(300, 11)
+	l_timer = UITheme.label("00:00", Palette.MUTED, HORIZONTAL_ALIGNMENT_RIGHT)
+	l_timer.position = Vector2(332, 4)
+	l_timer.size = Vector2(302, 11)
 	add_child(l_timer)
 	l_controls = UITheme.label(CONTROLS_TEXT)
 	l_controls.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l_controls.position = Vector2(8, 330)
 	l_controls.size = Vector2(380, 24)
 	add_child(l_controls)
-	l_hint = UITheme.label("", UITheme.AMBER)
+	l_hint = UITheme.label("", Palette.MUTED)
 	l_hint.position = Vector2(8, 316)
 	l_hint.size = Vector2(380, 11)
 	add_child(l_hint)
-	l_state = UITheme.label("", UITheme.CREAM, HORIZONTAL_ALIGNMENT_CENTER)
+	l_state = UITheme.label("", Palette.CREAM, HORIZONTAL_ALIGNMENT_CENTER)
 	l_state.position = Vector2(170, 340)
 	l_state.size = Vector2(300, 11)
 	add_child(l_state)
-	l_boss = UITheme.label("DOMINANT CROCODILE", UITheme.CREAM, HORIZONTAL_ALIGNMENT_CENTER)
-	l_boss.position = Vector2(220, 5)
-	l_boss.size = Vector2(200, 11)
+	l_boss = UITheme.label("DOMINANT", Palette.MUTED, HORIZONTAL_ALIGNMENT_RIGHT)
+	l_boss.position = Vector2(176, 4)
+	l_boss.size = Vector2(100, 11)
 	add_child(l_boss)
 	l_notice = UITheme.label("", UITheme.AMBER, HORIZONTAL_ALIGNMENT_CENTER)
-	l_notice.position = Vector2(170, 40)
+	l_notice.position = Vector2(170, 24)
 	l_notice.size = Vector2(300, 11)
 	add_child(l_notice)
-	l_territory = UITheme.label("Dominant crocodile territory", UITheme.AMBER, HORIZONTAL_ALIGNMENT_CENTER)
-	l_territory.position = Vector2(170, 52)
+	l_territory = UITheme.label("Dominant crocodile territory", Palette.MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+	l_territory.position = Vector2(170, 36)
 	l_territory.size = Vector2(300, 11)
 	add_child(l_territory)
 	for i in 24:
@@ -127,12 +130,13 @@ func _process(delta: float) -> void:
 	l_hp.text = "HP %d/%d" % [roundi(p.hp), roundi(p.max_hp)]
 	l_st.text = "ST %d/%d" % [roundi(p.stamina), roundi(p.max_stamina)]
 	if g.is_max_stage():
-		l_xp.text = "APEX · %d XP" % g.xp
+		l_xp.text = "APEX %d" % g.xp
 	else:
-		l_xp.text = "%s · %d/%d XP" % [g.stage().stage_name, g.xp, g.next_threshold()]
+		l_xp.text = "%s %d/%d" % [g.stage().stage_name, g.xp, g.next_threshold()]
 	var secs = int(floor(eco.sim_time))
 	l_timer.text = "%02d:%02d" % [secs / 60, secs % 60]
-	l_controls.visible = eco.sim_time < eco.cfg.controls_visible_time or show_controls_pref
+	# Controls are not shown permanently; available from the pause menu toggle.
+	l_controls.visible = show_controls_pref
 	# context hints (first encounters)
 	var hint = ""
 	if p.alive:
@@ -145,7 +149,7 @@ func _process(delta: float) -> void:
 		elif p.terrain == TerrainQuery.DEEP and not p.submerged and eco.sim_time > 1.0:
 			hint = _hint_once("sub", "SPACE — Submerge")
 	l_hint.text = hint
-	l_hint.position.y = 316 if l_controls.visible else 340
+	l_hint.position.y = 316 if l_controls.visible else 344
 	# bottom-center state
 	var st = ""
 	match p.act:
@@ -166,7 +170,7 @@ func _process(delta: float) -> void:
 	if not cds.is_empty():
 		st = (st + "   " if st != "" else "") + "  ".join(cds)
 	l_state.text = st
-	l_state.position.y = 340 if not l_controls.visible else 300
+	l_state.position.y = 344 if not l_controls.visible else 300
 	# boss bar
 	var b: Animal = eco.boss
 	var show_boss = b != null and b.alive and p.global_position.distance_to(b.global_position) <= eco.cfg.boss_bar_range
@@ -195,7 +199,7 @@ func _process(delta: float) -> void:
 		var fl: Label = float_labels[i]
 		fl.visible = true
 		fl.text = f["text"]
-		fl.add_theme_color_override("font_color", UITheme.CREAM)
+		fl.add_theme_color_override("font_color", Palette.CREAM)
 		fl.position = (p.global_position - cam.position + Vector2(-40, -p.radius - 18)).round()
 		i += 1
 	for n in numbers:
@@ -203,7 +207,7 @@ func _process(delta: float) -> void:
 		var fl: Label = float_labels[i]
 		fl.visible = true
 		fl.text = str(roundi(n["amount"])) if n["amount"] >= 1.0 else "%.1f" % n["amount"]
-		fl.add_theme_color_override("font_color", UITheme.RED if n["to_player"] else UITheme.AMBER)
+		fl.add_theme_color_override("font_color", Palette.RED if n["to_player"] else Palette.AMBER)
 		var rise = (eco.cfg.damage_number_time - n["t"]) * 16.0
 		fl.position = (n["pos"] - cam.position + Vector2(-40, -14 - rise)).round()
 		i += 1
@@ -224,7 +228,7 @@ func _hint_once(key: String, text: String) -> String:
 
 
 func _bar(pos: Vector2, w: int, h: int, frac: float, col: Color) -> void:
-	draw_rect(Rect2(pos, Vector2(w, h)), Color(0.12, 0.12, 0.12))
+	draw_rect(Rect2(pos, Vector2(w, h)), Palette.NAVY)
 	draw_rect(Rect2(pos, Vector2(roundi(w * clampf(frac, 0.0, 1.0)), h)), col)
 
 
@@ -233,14 +237,12 @@ func _draw() -> void:
 		return
 	var p: Crocodile = eco.player
 	var g = eco.growth
-	draw_rect(Rect2(4, 4, 214, 32), Color(0, 0, 0, 1))
-	_bar(Vector2(8, 8), 104, 5, p.hp / p.max_hp, UITheme.RED)
-	_bar(Vector2(8, 18), 104, 5, p.stamina / p.max_stamina, UITheme.STAMINA)
+	_bar(Vector2(6, 6), 60, 2, p.hp / p.max_hp, Palette.RED)
+	_bar(Vector2(6, 10), 60, 2, p.stamina / p.max_stamina, Palette.BLUE)
 	var xf = 1.0
 	if not g.is_max_stage():
 		var lo = g.stage().xp_threshold
 		xf = float(g.xp - lo) / float(g.next_threshold() - lo)
-	_bar(Vector2(8, 28), 104, 5, xf, UITheme.AMBER)
+	_bar(Vector2(6, 14), 60, 1, xf, Palette.AMBER)
 	if l_boss.visible:
-		draw_rect(Rect2(245, 4, 150, 22), Color(0, 0, 0, 1))
-		_bar(Vector2(245, 17), 150, 6, eco.boss.hp / eco.boss.max_hp, UITheme.RED)
+		_bar(Vector2(282, 8), 120, 2, eco.boss.hp / eco.boss.max_hp, Palette.RED)

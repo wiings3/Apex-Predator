@@ -423,8 +423,8 @@ func update_visual() -> void:
 		sprite.frame = 2
 	if sprite and act == Act.GRAPPLE_HOLDER and rolling:
 		sprite.scale.y = -1.0 if int(since_roll_start * 25.0) % 2 == 0 else 1.0
-		sprite.modulate = Color(2, 2, 2, 1) if since_roll_start < 0.1 else sprite.modulate
+		sprite.modulate = Palette.CREAM if since_roll_start < 0.1 else sprite.modulate
 	elif sprite:
 		sprite.scale.y = 1.0
 	if sprite and act == Act.GRAPPLE_VICTIM and is_player == false and struggle_flash > 0.0:
-		sprite.modulate = Color(1.6, 1.3, 0.7, 1)
+		sprite.modulate = Palette.AMBER

@@ -1,132 +1,172 @@
 #!/usr/bin/env python3
-"""Generates the original placeholder pixel-art sprite sheets in art/.
-All art faces right (+X). Sheets are horizontal frame strips."""
+"""Generates the retro 1-bit-inspired sprite sheets in art/.
+Each sprite is a flat WHITE silhouette with transparent negative space (eyes,
+stripes, open jaws) and no shading; the game tints it with one colour from the
+fixed palette (scripts/ui/palette.gd). All art faces right (+X)."""
 from PIL import Image
-import os
+import os, math
 OUT = os.path.join(os.path.dirname(__file__), "..", "art")
 def hx(s): s = s.lstrip('#'); return tuple(int(s[i:i+2], 16) for i in (0, 2, 4)) + (255,)
-CD, CL = hx("526B3D"), hx("8EA45B")
-TAN, LIGHT, FISH, BLACK = hx("B68D55"), hx("D9D6BF"), hx("779BA9"), hx("000000")
-EYE = hx("E0B76D")
+# --- fixed palette (keep in sync with scripts/ui/palette.gd) ---
+GREEN = hx("8EA45B")    # player crocodile
+OLIVE = hx("5E7A3E")    # rival / dominant crocodiles
+TAN   = hx("C09050")    # gazelle, shoreline
+CREAM = hx("E6E4D6")    # zebra, UI
+BLUE  = hx("6FA0B4")    # fish, water lines
+AMBER = hx("E0B76D")    # warning / dominant eyes
+CLEAR = (0, 0, 0, 0)
 PAD = 2
 
 def sheet(w, h, frames):
-    return Image.new("RGBA", ((w + PAD * 2) * frames, h + PAD * 2), (0, 0, 0, 0))
+    return Image.new("RGBA", ((w + PAD * 2) * frames, h + PAD * 2), CLEAR)
 
 def put(img, f, w, x, y, c):
-    fx = f * (w + PAD * 2) + PAD + x
-    fy = PAD + y
-    if 0 <= x < w + PAD and -PAD <= y < img.height - PAD:
+    fx, fy = f * (w + PAD * 2) + PAD + x, PAD + y
+    if 0 <= fx < img.width and 0 <= fy < img.height:
         img.putpixel((fx, fy), c)
 
-def croc(L, H, name, dark=CD, light=CL):
+def croc(L, H, name, col, eye=CLEAR):
+    """Iconic top-down croc: tapered tail, round body with a dashed spine (negative
+    space), neck notch, broad head with protruding eye bumps, narrow snout, splayed
+    two-segment legs. Frames: walk A, walk B, bite (open jaws)."""
     img = sheet(L, H, 3)
     cy = (H - 1) / 2.0
+    def th(t):
+        if t < 0.40: return 0.5 + (H * 0.27 - 0.5) * (t / 0.40)
+        if t < 0.66:
+            k = (t - 0.40) / 0.26
+            return H * 0.27 + H * 0.07 * math.sin(k * math.pi)
+        if t < 0.70: return H * 0.20
+        if t < 0.84: return H * 0.25
+        return H * 0.16 - (H * 0.16 - max(0.6, H * 0.08)) * ((t - 0.84) / 0.16)
+    eye_x = int(L * 0.76)
     for f in range(3):
         for x in range(L):
             t = x / (L - 1)
-            if t < 0.40:
-                th = 0.6 + (H * 0.27 - 0.6) * (t / 0.40)
-            elif t < 0.74:
-                th = H * 0.30
-            else:
-                th = H * 0.24 - (H * 0.24 - max(0.8, H * 0.10)) * ((t - 0.74) / 0.26)
             for y in range(H):
                 dy = abs(y - cy)
-                if dy <= th:
-                    c = dark
-                    if 0.15 < t < 0.74 and dy < 0.9 and x % 2 == 0:
-                        c = light   # back ridge scutes
-                    if t >= 0.74 and dy >= th - 0.9:
-                        c = light   # jaw line
-                    if f == 2 and t > 0.80 and dy < 0.9:
-                        c = (0, 0, 0, 0)  # open jaws (bite frame)
+                if dy <= th(t):
+                    c = col
+                    if L >= 24 and 0.22 < t < 0.64 and dy < 0.6 and x % 3 == 0:
+                        c = CLEAR                          # dashed spine
+                    if f == 2 and t > 0.84 and dy < 0.6 + (t - 0.84) * H * 0.6:
+                        c = CLEAR                          # open jaws (V)
                     put(img, f, L, x, y, c)
-        # eyes
-        ex = int(L * 0.76)
-        put(img, f, L, ex, int(cy - H * 0.22), EYE)
-        put(img, f, L, ex, int(round(cy + H * 0.22)), EYE)
-        # legs: back pair at 0.44, front pair at 0.66, alternating stride
-        lw = max(1, L // 16)
-        for lx_t, phase in ((0.44, 1), (0.66, -1)):
-            shift = (phase if f == 1 else 0)
-            lx = int(L * lx_t) + shift
-            th = H * 0.30
-            top = list(range(0, int(cy - th) + 2))
-            bot = list(range(int(cy + th), H))
-            for ys, edge in ((top, 0), (bot, H - 1)):
-                for yy in ys:
-                    for d in range(lw):
-                        put(img, f, L, lx + d + (shift if yy == edge else 0), yy, dark)
+        # eye bumps protruding from the head outline
+        e = H * 0.25
+        put(img, f, L, eye_x, int(math.floor(cy - e)) - 0, col)
+        put(img, f, L, eye_x, int(math.ceil(cy + e)) + 0, col)
+        if H >= 12:
+            put(img, f, L, eye_x, int(math.floor(cy - e)) - 1, col)
+            put(img, f, L, eye_x, int(math.ceil(cy + e)) + 1, col)
+        # legs: out from the body edge, then a toe bent fore/aft; alternate per frame
+        reach = max(1, H // 5)
+        for lx_t, fwd in ((0.44, -1), (0.62, 1)):
+            lx = int(L * lx_t)
+            bend = fwd if f != 1 else -fwd
+            for side in (-1, 1):
+                edge = cy + side * th(lx_t)
+                for k in range(1, reach + 1):
+                    yy = int(round(edge + side * k))
+                    put(img, f, L, lx, yy, col)
+                    if max(1, L // 18) > 1:
+                        put(img, f, L, lx + 1, yy, col)
+                yy = int(round(edge + side * reach))
+                put(img, f, L, lx + bend, yy, col)
+                if L >= 24:
+                    put(img, f, L, lx + 2 * bend, yy, col)
     img.save(os.path.join(OUT, name + ".png"))
 
-def fish():
-    W, H = 8, 4
-    img = sheet(W, H, 2)
-    for f in range(2):
-        body = {2: [0, 1, 2, 3], 3: [0, 1, 2, 3], 4: [0, 1, 2, 3], 5: [1, 2], 6: [1, 2], 7: [0, 1, 2, 3]}
-        for x in range(W):
-            if x >= 2 and x <= 6:
-                rows = [1, 2] if x in (2, 6) else [0, 1, 2, 3]
-                if x == 6: rows = [1, 2]
-                for y in rows: put(img, f, W, x, y, FISH)
-            elif x == 7: pass
-        # head to the right
-        put(img, f, W, 7, 1, FISH); put(img, f, W, 7, 2, FISH)
-        # tail fork on the left
-        off = 0 if f == 0 else 1
-        put(img, f, W, 1, 1 - off + 0, FISH); put(img, f, W, 0, 0 + off, FISH)
-        put(img, f, W, 1, 2 + off - 0, FISH); put(img, f, W, 0, 3 - off, FISH)
-        put(img, f, W, 6, 1, LIGHT)
-    img.save(os.path.join(OUT, "fish.png"))
+def from_grid(name, frames):
+    h = len(frames[0]); w = len(frames[0][0])
+    img = sheet(w, h, len(frames))
+    for f, rows in enumerate(frames):
+        for y, r in enumerate(rows):
+            for x, ch in enumerate(r):
+                if ch == '#':
+                    put(img, f, w, x, y, (255, 255, 255, 255))
+    img.save(os.path.join(OUT, name + ".png"))
 
-def ellipse(img, f, W, cx, cy, rx, ry, col_fn):
-    for y in range(-int(ry) - 1, int(ry) + 2):
-        for x in range(-int(rx) - 1, int(rx) + 2):
-            if (x / rx) ** 2 + (y / ry) ** 2 <= 1.0:
-                put(img, f, W, int(cx + x), int(cy + y), col_fn(int(cx + x), int(cy + y)))
+# Hand-authored 1-bit silhouettes (facing right). '.' = negative space.
+FISH = [
+ ["#...##..",
+  ".######.",
+  ".#######",
+  "#...##.."],
+ [".#..##..",
+  "#######.",
+  "########",
+  ".#..##.."],
+]
+for fr in FISH:   # eye notch
+    fr[1] = fr[1][:6] + "." + fr[1][7:]
 
-def gazelle():
-    W, H = 14, 10
-    img = sheet(W, H, 2)
-    for f in range(2):
-        ellipse(img, f, W, 6, 4.5, 4.2, 2.0, lambda x, y: TAN)
-        for x in range(10, 13):
-            put(img, f, W, x, 4, TAN); put(img, f, W, x, 5, TAN)
-        put(img, f, W, 12, 4, LIGHT if False else TAN)
-        # horns
-        put(img, f, W, 13, 3, LIGHT); put(img, f, W, 13, 6, LIGHT); put(img, f, W, 12, 2, LIGHT); put(img, f, W, 12, 7, LIGHT)
-        put(img, f, W, 11, 4, BLACK)  # eye
-        put(img, f, W, 1, 4, LIGHT)   # tail
-        s = 1 if f == 1 else 0
-        for lx in (4, 8):
-            for side, ys in ((-1, (2, 1)), (1, (7, 8))):
-                for y in ys:
-                    put(img, f, W, lx + (s if lx == 8 else -s), y, TAN)
-    img.save(os.path.join(OUT, "gazelle.png"))
+GAZELLE = [
+ ["...#.....#....",
+  "...#.....#....",
+  "..#######..#..",
+  ".#########.#..",
+  "#####.######..",
+  "#####.######..",
+  ".#########.#..",
+  "..#######..#..",
+  "...#.....#....",
+  "...#.....#...."],
+ ["..#.......#...",
+  "..#.......#...",
+  "..#######..#..",
+  ".#########.#..",
+  "#####.######..",
+  "#####.######..",
+  ".#########.#..",
+  "..#######..#..",
+  "..#.......#...",
+  "..#.......#..."],
+]
+for fr in GAZELLE:   # head + horns to the right, eye gap
+    fr[3] = fr[3][:11] + "#.."
+    fr[4] = fr[4][:10] + "####"
+    fr[5] = fr[5][:10] + "####"
+    fr[6] = fr[6][:11] + "#.."
 
-def zebra():
-    W, H = 20, 13
-    img = sheet(W, H, 2)
-    for f in range(2):
-        ellipse(img, f, W, 8.5, 6, 6.2, 3.3, lambda x, y: BLACK if x % 3 == 0 and 3 < x < 14 else LIGHT)
-        for x in range(14, 19):
-            for y in (5, 6, 7):
-                put(img, f, W, x, y, LIGHT if x < 18 else TAN)
-        put(img, f, W, 19, 6, TAN)
-        put(img, f, W, 16, 5, BLACK)
-        for x in range(9, 15):
-            put(img, f, W, x, 6, BLACK if x % 2 == 0 else LIGHT)   # mane
-        put(img, f, W, 1, 6, LIGHT); put(img, f, W, 0, 6, BLACK)
-        s = 1 if f == 1 else 0
-        for lx in (5, 12):
-            for ys in ((3, 2, 1), (9, 10, 11)):
-                for y in ys:
-                    put(img, f, W, lx + (s if lx == 12 else -s), y, LIGHT)
-    img.save(os.path.join(OUT, "zebra.png"))
+ZEBRA = [
+ ["....................",
+  "....................",
+  "....##.......##.....",
+  "....#.........#.....",
+  "..#.##.##.##.###....",
+  ".##.##.##.##.###.##.",
+  "##.###.##.##.####.##",
+  ".##.##.##.##.###.##.",
+  "..#.##.##.##.###....",
+  "....#.........#.....",
+  "....##.......##.....",
+  "....................",
+  "...................."],
+ ["....................",
+  "....................",
+  "...##.........##....",
+  "....#.........#.....",
+  "..#.##.##.##.###....",
+  ".##.##.##.##.###.##.",
+  "##.###.##.##.####.##",
+  ".##.##.##.##.###.##.",
+  "..#.##.##.##.###....",
+  "....#.........#.....",
+  "...##.........##....",
+  "....................",
+  "...................."],
+]
+
+def fish(): from_grid("fish", FISH)
+def gazelle(): from_grid("gazelle", GAZELLE)
+def zebra(): from_grid("zebra", ZEBRA)
 
 os.makedirs(OUT, exist_ok=True)
-croc(18, 8, "croc_juvenile"); croc(24, 10, "croc_subadult"); croc(34, 14, "croc_adult"); croc(42, 18, "croc_apex")
-croc(30, 12, "croc_rival"); croc(48, 20, "croc_dominant")
+W = (255, 255, 255, 255)
+GREEN = OLIVE = TAN = CREAM = BLUE = W   # tinted in-engine
+croc(18, 8, "croc_juvenile", W); croc(24, 10, "croc_subadult", W)
+croc(34, 14, "croc_adult", W); croc(42, 18, "croc_apex", W)
+croc(30, 12, "croc_rival", W); croc(48, 20, "croc_dominant", W)
 fish(); gazelle(); zebra()
 print("art ok")

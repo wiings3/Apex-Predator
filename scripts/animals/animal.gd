@@ -318,6 +318,15 @@ func apply_motion(dt: float) -> void:
 
 
 # ---------------------------------------------------------------- visuals
+## Flat palette colour for this animal's white silhouette sprite.
+func base_color() -> Color:
+	match species:
+		&"fish": return Palette.BLUE
+		&"gazelle": return Palette.TAN
+		&"zebra": return Palette.CREAM
+		_: return Palette.GREEN if is_player else Palette.OLIVE
+
+
 func update_visual() -> void:
 	if sprite == null:
 		return
@@ -328,11 +337,11 @@ func update_visual() -> void:
 		if moving:
 			fr = int(anim_time * 7.0) % 2
 		sprite.frame = fr
-	var m = Color(1, 1, 1, 1)
+	var m = base_color()
 	if submerged:
-		m = Color(0.45, 0.55, 0.6, 0.75)
+		m = Color(Palette.BLUE, 0.45)
 	if flash_time > 0.0:
-		m = Color(2.2, 2.2, 2.2, 1)
+		m = Palette.CREAM
 	sprite.modulate = m
 	if overlay:
 		overlay.queue_redraw()
