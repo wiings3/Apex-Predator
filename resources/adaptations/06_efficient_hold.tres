@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="AdaptationData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/adaptation_data.gd" id="1_s"]
+
+[resource]
+script = ExtResource("1_s")
+id = &"efficient_hold"
+display_name = "Efficient Hold"
+description = "Your stamina drain while holding prey x0.65\n(controlled and contested)."
+stat_pct = {
+
+}
+action = {
+"holder_drain_mult": 0.65
+}

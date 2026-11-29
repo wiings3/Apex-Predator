@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="AdaptationData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/adaptation_data.gd" id="1_s"]
+
+[resource]
+script = ExtResource("1_s")
+id = &"plated_scales"
+display_name = "Plated Scales"
+description = "Incoming bite/kick/roll HP damage x0.80.\nTradeoff: water speed -8% of stage base."
+stat_pct = {
+"water_speed": -0.08
+}
+action = {
+"incoming_hp_mult": 0.8
+}

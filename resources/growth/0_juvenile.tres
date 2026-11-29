@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="GrowthStage" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/growth_stage.gd" id="1_s"]
+
+[resource]
+script = ExtResource("1_s")
+stage_name = "JUVENILE"
+xp_threshold = 0
+max_hp = 45.0
+max_stamina = 80.0
+grip = 24.0
+resistance = 25.0
+bite_damage = 9.0
+water_speed = 83.0
+land_speed = 49.0
+acceleration = 400.0
+turn_rate = 620.0
+radius = 5.0
+snout_offset = 7.0
+bite_reach = 10.0
+stamina_regen = 15.0
+sprite_size = Vector2i(18, 8)
