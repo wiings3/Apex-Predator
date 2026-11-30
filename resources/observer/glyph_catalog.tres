@@ -1,0 +1,183 @@
+[gd_resource type="Resource" script_class="GlyphCatalog" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/observer/glyph_catalog.gd" id="1_cat"]
+
+[resource]
+script = ExtResource("1_cat")
+cell = 10
+mask_size = 8
+palette = {
+"background": Color(0, 0, 0, 1),
+"grass": Color(0.333333, 0.368627, 0.211765, 1),
+"forest": Color(0.254902, 0.384314, 0.231373, 1),
+"canopy": Color(0.568627, 0.662745, 0.368627, 1),
+"dry": Color(0.572549, 0.470588, 0.286275, 1),
+"deep": Color(0.211765, 0.360784, 0.45098, 1),
+"shallows": Color(0.396078, 0.647059, 0.737255, 1),
+"rock": Color(0.572549, 0.580392, 0.541176, 1),
+"croc": Color(0.631373, 0.729412, 0.407843, 1),
+"herbivore": Color(0.839216, 0.705882, 0.466667, 1),
+"aquatic": Color(0.698039, 0.815686, 0.831373, 1),
+"predator": Color(0.87451, 0.572549, 0.317647, 1),
+"light": Color(0.894118, 0.886275, 0.835294, 1),
+"alert": Color(0.729412, 0.407843, 0.345098, 1),
+"reeds": Color(0.27451, 0.427451, 0.227451, 1),
+"water_backing": Color(0.0980392, 0.192157, 0.243137, 1)
+}
+glyphs = {
+"ground": {
+"color": "grass",
+"mask": PackedStringArray("........", "........", "........", "........", "...#....", "........", "........", "........"),
+"note": "spec GRASS dot: open ground"
+},
+"grass_sparse": {
+"color": "grass",
+"mask": PackedStringArray("........", "........", "........", "...#....", "...#....", "........", "........", "........"),
+"note": "new: sparse grass tick (reference map)"
+},
+"plant": {
+"color": "canopy",
+"mask": PackedStringArray("........", "...#....", "...#.#..", ".#.#.#..", "..###...", "...#....", "........", "........"),
+"note": "spec PLANT"
+},
+"dry": {
+"color": "dry",
+"mask": PackedStringArray("........", "........", "........", "...#....", "........", "...#....", "........", "........"),
+"note": "spec DRY"
+},
+"wood": {
+"color": "forest",
+"mask": PackedStringArray("........", "...##...", "..####..", ".######.", "...##...", "...##...", "........", "........"),
+"note": "spec WOOD"
+},
+"jungle": {
+"color": "canopy",
+"mask": PackedStringArray("...##...", "..####..", ".######.", "########", "..####..", "...##...", "...##...", "........"),
+"note": "spec JUNGLE"
+},
+"shallow": {
+"color": "shallows",
+"mask": PackedStringArray("........", "........", "........", ".##...#.", "#..###..", "........", "........", "........"),
+"note": "spec WATER, shallow tier"
+},
+"deep": {
+"color": "deep",
+"mask": PackedStringArray("........", "........", "........", ".##...#.", "#..###..", "........", "........", "........"),
+"note": "spec WATER, deep tier"
+},
+"rock": {
+"color": "rock",
+"mask": PackedStringArray("........", "...#....", "..#.#...", ".#...#..", "#.....#.", "........", "........", "........"),
+"note": "spec MOUNTAIN"
+},
+"reeds": {
+"color": "reeds",
+"mask": PackedStringArray("........", ".#...#..", ".#.#.#..", ".#.#.#..", "..###...", "...#....", "........", "........"),
+"note": "spec REEDS"
+},
+"sand": {
+"color": "dry",
+"mask": PackedStringArray("........", "........", "........", "..####..", "........", ".....#..", "........", "........"),
+"note": "spec SAND"
+},
+"bank": {
+"color": "dry",
+"mask": PackedStringArray("........", "........", "........", "........", ".#.#.#..", "........", "........", "........"),
+"note": "new: exposed bank (former water)"
+},
+"carcass": {
+"color": "alert",
+"mask": PackedStringArray("........", "........", ".######.", "..#.#...", ".######.", "..#.#...", "........", "........"),
+"note": "spec CARCASS"
+},
+"remains": {
+"color": "alert",
+"mask": PackedStringArray("........", "........", "........", "..#.#...", "...#....", "..#.#...", "........", "........"),
+"note": "new: depleted remains trace"
+},
+"track": {
+"color": "dry",
+"mask": PackedStringArray("........", "........", ".#......", "........", "....#...", "........", "........", "........"),
+"note": "new: footprints trace"
+},
+"croc": {
+"color": "croc",
+"mask": PackedStringArray("........", "..#..#..", "..#..#..", "########", ".######.", "..#..#..", "..#..#..", "........"),
+"note": "spec CROC"
+},
+"croc_juvenile": {
+"color": "croc",
+"mask": PackedStringArray("........", "........", "...#.#..", ".######.", "..####..", "...#.#..", "........", "........"),
+"note": "new: juvenile crocodile, simpler mask"
+},
+"gazelle": {
+"color": "herbivore",
+"mask": PackedStringArray("........", "......#.", ".....##.", "#####.#.", ".####...", ".#..#...", ".#..#...", "........"),
+"note": "spec GAZELLE"
+},
+"zebra": {
+"color": "light",
+"mask": PackedStringArray("........", ".....##.", ".....###", "##.####.", "##.##...", ".#..#...", ".#..#...", "........"),
+"note": "spec ZEBRA"
+},
+"fish": {
+"color": "aquatic",
+"mask": PackedStringArray("........", "........", ".....#..", ".#####..", "######.#", ".#####..", ".....#..", "........"),
+"note": "spec FISH"
+},
+"catfish": {
+"color": "shallows",
+"mask": PackedStringArray("........", "........", "..####..", "######.#", ".######.", "..####..", ".#....#.", "........"),
+"note": "spec CATFISH (sim: bigfish)"
+},
+"lion": {
+"color": "predator",
+"mask": PackedStringArray("........", ".....##.", "....####", "#.######", ".#####..", ".#..#...", ".#..#...", "........"),
+"note": "spec LION"
+},
+"hyena": {
+"color": "herbivore",
+"mask": PackedStringArray("........", ".....#.#", "...#####", "..#####.", "####....", ".#..#...", ".#..#...", "........"),
+"note": "spec HYENA"
+},
+"hippo": {
+"color": "rock",
+"mask": PackedStringArray("........", ".....##.", ".#######", "########", "#######.", ".#...#..", ".#...#..", "........"),
+"note": "spec HIPPO"
+},
+"heron": {
+"color": "light",
+"mask": PackedStringArray(".....##.", "....#..#", "....#...", "...##...", ".####...", "..##....", "..#.#...", "..#.#..."),
+"note": "spec HERON"
+},
+"vulture": {
+"color": "rock",
+"mask": PackedStringArray("........", "#......#", "##....##", ".######.", "..####..", "...##...", "........", "........"),
+"note": "spec VULTURE"
+},
+"frog": {
+"color": "croc",
+"mask": PackedStringArray("........", "..#..#..", "..####..", ".######.", "########", ".#....#.", "........", "........"),
+"note": "spec FROG"
+},
+"turtle": {
+"color": "aquatic",
+"mask": PackedStringArray("........", "........", "..###...", ".#####..", "#######.", ".#...###", "........", "........"),
+"note": "new: turtle, domed shell"
+},
+"warthog": {
+"color": "herbivore",
+"mask": PackedStringArray("........", "........", "#.......", ".######.", ".#######", ".#####.#", ".#..#...", "........"),
+"note": "new: warthog, low body + tusk"
+},
+"monitor": {
+"color": "predator",
+"mask": PackedStringArray("........", "........", ".....###", "#.######", ".######.", "..#..#..", "........", "........"),
+"note": "new: monitor lizard, long tail"
+},
+"fallback": {
+"color": "alert",
+"mask": PackedStringArray("..####..", ".#....#.", ".....#..", "....#...", "....#...", "........", "....#...", "........"),
+"note": "debug fallback for a missing symbol"
+}
+}

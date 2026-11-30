@@ -4,6 +4,7 @@ extends Control
 signal start_requested
 signal quit_requested
 signal seed_requested(seed_text: String)
+signal observe_requested
 
 var seed_edit: LineEdit
 var seed_msg: Label
@@ -44,11 +45,14 @@ func _ready() -> void:
 	var bs = UITheme.button("Play Seed")
 	bs.pressed.connect(_play_seed)
 	box.add_child(bs)
+	var bo = UITheme.button("Observe World")
+	bo.pressed.connect(func(): observe_requested.emit())
+	box.add_child(bo)
 	var b2 = UITheme.button("Quit")
 	b2.pressed.connect(func(): quit_requested.emit())
 	box.add_child(b2)
 	seed_msg = UITheme.label("", UITheme.MUTED, HORIZONTAL_ALIGNMENT_CENTER)
-	seed_msg.position = Vector2(0, 254)
+	seed_msg.position = Vector2(0, 274)
 	seed_msg.size = Vector2(640, 11)
 	add_child(seed_msg)
 	var c = UITheme.label("WASD Move · Mouse Aim · LMB Bite/Hold · RMB Lunge · Space Submerge · E Roll/Feed · Esc Pause · F11 Fullscreen", UITheme.MUTED, HORIZONTAL_ALIGNMENT_CENTER)
