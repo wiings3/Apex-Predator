@@ -32,6 +32,9 @@ func _run() -> void:
 	await _frames(5)
 	await _shot("01_menu")
 	main.start_run()
+	await _frames(3)
+	await _shot("01b_loading")
+	main.finish_loading()
 	main.world.player_ctrl.scripted = true
 	var pc = main.world.player_ctrl
 	pc.aim_valid = true

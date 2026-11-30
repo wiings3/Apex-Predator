@@ -3,6 +3,10 @@ extends Control
 
 signal new_run_requested
 signal menu_requested
+signal replay_requested
+
+var seed_text: String = ""
+var b_copy: Button
 
 var l_title: Label
 var l_body: Label
@@ -30,14 +34,24 @@ func _ready() -> void:
 	l_vals.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(l_vals)
 	var row = HBoxContainer.new()
-	row.position = Vector2(220, 300)
-	row.size = Vector2(200, 0)
+	row.position = Vector2(120, 300)
+	row.size = Vector2(400, 0)
 	row.add_theme_constant_override("separation", 10)
 	add_child(row)
 	var nb = UITheme.button("New Run")
 	nb.custom_minimum_size = Vector2(90, 0)
 	nb.pressed.connect(func(): new_run_requested.emit())
 	row.add_child(nb)
+	var rb = UITheme.button("Replay Seed")
+	rb.custom_minimum_size = Vector2(90, 0)
+	rb.pressed.connect(func(): replay_requested.emit())
+	row.add_child(rb)
+	b_copy = UITheme.button("Copy Seed")
+	b_copy.custom_minimum_size = Vector2(90, 0)
+	b_copy.pressed.connect(func():
+		DisplayServer.clipboard_set(seed_text)
+		b_copy.text = "Copied")
+	row.add_child(b_copy)
 	var mb = UITheme.button("Main Menu")
 	mb.custom_minimum_size = Vector2(90, 0)
 	mb.pressed.connect(func(): menu_requested.emit())
@@ -64,6 +78,8 @@ func open(victory: bool, eco) -> void:
 	rows.append(["Dominant croc", "DEFEATED" if victory else ("alive, HP %d/%d" % [roundi(eco.boss.hp), roundi(eco.boss.max_hp)] if eco.boss else "-")])
 	var ad = eco.adaptations.names()
 	rows.append(["Seed", eco.seed_text])
+	seed_text = eco.seed_text
+	b_copy.text = "Copy Seed"
 	if not victory:
 		rows.append(["Death cause", eco.death_cause])
 	rows.append(["Adaptations", ", ".join(ad) if ad.size() > 0 else "none"])

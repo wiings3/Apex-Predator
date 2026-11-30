@@ -108,8 +108,8 @@ func _ready() -> void:
 	visible = false
 
 
-func open(adaptations: PackedStringArray, muted: bool, show_controls: bool) -> void:
-	l_adapt.text = "Adaptations: " + (", ".join(adaptations) if adaptations.size() > 0 else "none")
+func open(adaptations: PackedStringArray, muted: bool, show_controls: bool, seed_text: String = "") -> void:
+	l_adapt.text = "Adaptations: " + (", ".join(adaptations) if adaptations.size() > 0 else "none") + ("\nSeed " + seed_text if seed_text != "" else "")
 	mute_cb.set_pressed_no_signal(muted)
 	ctrl_cb.set_pressed_no_signal(show_controls)
 	_refresh_settings()

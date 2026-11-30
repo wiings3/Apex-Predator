@@ -34,7 +34,7 @@ func _run() -> void:
 	root.add_child(main)
 	await process_frame
 	main.forced_seed = seed
-	main.start_run()
+	main.start_run(); main.finish_loading()
 	var w = main.world
 	w.player_ctrl.scripted = true
 	w.player_ctrl.aim_valid = true

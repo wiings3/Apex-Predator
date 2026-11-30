@@ -13,7 +13,7 @@ func _run() -> void:
 	root.add_child(main)
 	await process_frame
 	main.forced_seed = 777
-	main.start_run()
+	main.start_run(); main.finish_loading()
 	main.world.player_ctrl.scripted = true
 	main.world.player.global_position = Vector2(1240, 40)
 	Engine.time_scale = 4.0

@@ -1,13 +1,22 @@
 extends Node
 ## Boot/menu and run lifecycle (spec 9.1):
-## BOOT -> MAIN_MENU -> RUNNING <-> PAUSED / ADAPTATION_PICK -> VICTORY / DEFEAT.
+## BOOT -> MAIN_MENU -> LOADING (generate, populate, 5-minute warmup, validate,
+## insert player; Procedural World Spec 10) -> RUNNING <-> PAUSED / ADAPTATION_PICK
+## -> VICTORY / DEFEAT.
 
-enum RunState { BOOT, MAIN_MENU, RUNNING, PAUSED, ADAPTATION_PICK, VICTORY, DEFEAT }
+enum RunState { BOOT, MAIN_MENU, RUNNING, PAUSED, ADAPTATION_PICK, VICTORY, DEFEAT, LOADING }
 const RUN_WORLD := preload("res://scenes/world/run_world.tscn")
+const WORLD_GEN := preload("res://resources/balance/world_gen.tres")
 
 var state: int = RunState.BOOT
 var world = null
 var forced_seed: int = -1
+var forced_seed_text: String = ""
+var init: WorldInit = null
+var gen_cfg: WorldGenConfig = WORLD_GEN   # tests may substitute a shorter warmup
+var loading: Control
+var last_seed: String = ""
+var last_explicit: bool = false
 var muted: bool = false
 var show_controls: bool = false
 var pending_growth_notice: String = ""
@@ -31,8 +40,9 @@ func _ready() -> void:
 	world_holder.process_mode = Node.PROCESS_MODE_PAUSABLE
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--seed="):
-			forced_seed = int(arg.substr(7))
+			forced_seed_text = WorldSeed.parse(arg.substr(7))
 	menu.start_requested.connect(start_run)
+	menu.seed_requested.connect(func(t): start_seed(t, true))
 	menu.quit_requested.connect(func(): get_tree().quit())
 	picker.picked.connect(_on_picked)
 	pause_menu.resume_requested.connect(_resume)
@@ -42,6 +52,7 @@ func _ready() -> void:
 	pause_menu.mute_toggled.connect(func(m): muted = m; sfx.set_muted(m))
 	pause_menu.controls_toggled.connect(func(v): show_controls = v; hud.show_controls_pref = v)
 	results.new_run_requested.connect(start_run)
+	results.replay_requested.connect(func(): start_seed(last_seed, true))
 	results.menu_requested.connect(go_menu)
 	PresentationSettings.load_once()
 	muted = PresentationSettings.muted
@@ -57,11 +68,20 @@ func _ready() -> void:
 	$UI.add_child(inspector)
 	$UI.move_child(inspector, feed_panel.get_index() + 1)
 	pause_menu.presentation_changed.connect(_on_presentation_changed)
+	loading = Control.new()
+	loading.set_script(preload("res://scripts/ui/loading_screen.gd"))
+	loading.name = "Loading"
+	$UI.add_child(loading)
+	loading.cancel_requested.connect(go_menu)
+	loading.menu_requested.connect(go_menu)
+	loading.new_seed_requested.connect(start_run)
+	loading.retry_requested.connect(func(): start_seed(last_seed, true))
 	go_menu()
 
 
 # ---------------------------------------------------------------- lifecycle
 func go_menu() -> void:
+	_cancel_init()
 	_free_world()
 	get_tree().paused = false
 	state = RunState.MAIN_MENU
@@ -73,16 +93,67 @@ func go_menu() -> void:
 	menu.visible = true
 
 
+## New Run: a fresh random seed every time (spec 9), unless a debug --seed= was given.
 func start_run() -> void:
+	if forced_seed_text != "" and OS.is_debug_build():
+		start_seed(forced_seed_text, true)
+	else:
+		start_seed(WorldSeed.random_seed(), false)
+
+
+## Generate, warm up and enter a world for this exact seed (spec 1, 8.2, 9).
+func start_seed(seed_text: String, explicit: bool) -> void:
+	_cancel_init()
 	_free_world()
 	get_tree().paused = false
 	_hide_panels()
 	menu.visible = false
-	world = RUN_WORLD.instantiate()
-	world.presentation_enabled = presentation_enabled
-	world_holder.add_child(world)
-	world.start_run(forced_seed if OS.is_debug_build() else -1)
-	world.player_ctrl.clear_latches()   # the click that started the run must not bite
+	hud.visible = false
+	feed_panel.visible = false
+	inspector.visible = false
+	last_seed = seed_text
+	last_explicit = explicit
+	init = WorldInit.new(seed_text, explicit, gen_cfg, world_holder, RUN_WORLD)
+	init.presentation_enabled = presentation_enabled
+	loading.open(seed_text)
+	state = RunState.LOADING
+
+
+func _process(_dt: float) -> void:
+	if state != RunState.LOADING or init == null:
+		return
+	var st = init.advance(gen_cfg.batch_budget_ms)
+	loading.show_stage(init.stage_text(), init.retry_note)
+	if st == WorldInit.DONE:
+		var w = init.world
+		print("World ready: ", JSON.stringify({"seed": init.seed_text, "attempt": init.report.get("accepted_attempt"), "timings_ms": init.report["timings_ms"]}))
+		init = null
+		loading.visible = false
+		_enter_world(w)
+	elif st == WorldInit.FAILED:
+		push_warning("World init failed: " + JSON.stringify(init.report["attempts"]))
+		loading.show_failed(init.retry_note, init.explicit_seed)
+		init = null
+
+
+## Tests/tools: drive the loading lifecycle to completion synchronously.
+func finish_loading() -> void:
+	while state == RunState.LOADING and init != null:
+		_process(0.0)
+
+
+func _cancel_init() -> void:
+	if init:
+		init.cancel()
+		init = null
+	if loading:
+		loading.visible = false
+
+
+func _enter_world(w) -> void:
+	world = w
+	world.running = true                 # real-time play continues from world time 05:00
+	world.player_ctrl.clear_latches()   # held input from loading must not bite
 	world.player_died.connect(_on_player_died)
 	world.boss_died.connect(_on_boss_died)
 	world.growth.milestones_queued.connect(_on_milestones)
@@ -128,7 +199,7 @@ func _pause() -> void:
 		return
 	state = RunState.PAUSED
 	get_tree().paused = true
-	pause_menu.open(world.adaptations.names(), muted, show_controls)
+	pause_menu.open(world.adaptations.names(), muted, show_controls, world.seed_text)
 
 
 func _resume() -> void:
@@ -287,10 +358,7 @@ func _debug_key(code: int) -> void:
 				L["audio"] = nx[2]
 				world.feedback.emit("Layers: icons %s traces %s audio %s" % nx)
 		KEY_F10:
-			var r = RandomNumberGenerator.new()
-			r.randomize()
-			forced_seed = 1000 + r.randi_range(0, 8999) if forced_seed < 0 else -1
-			start_run()
+			start_seed(WorldSeed.random_seed(), false)
 
 
 func _debug_spawn(kind: StringName) -> void:

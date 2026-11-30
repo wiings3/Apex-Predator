@@ -305,7 +305,7 @@ func p11_input() -> void:
 	current = "P11"
 	var main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
-	main.start_run()
+	main.gen_cfg = WorldGenConfig.quick(120); main.start_run(); main.finish_loading()
 	var w = main.world
 	w.player_ctrl.scripted = false
 	var before = w.player.act
@@ -499,13 +499,13 @@ func p21_freeze_reset() -> void:
 	done(w)
 	var main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
-	main.start_run()
+	main.gen_cfg = WorldGenConfig.quick(120); main.start_run(); main.finish_loading()
 	var p1 = main.world.presentation
 	for i in 120: main.world.step(DT)
 	main.inspector.selected_id = 5
-	main.start_run()
+	main.gen_cfg = WorldGenConfig.quick(120); main.start_run(); main.finish_loading()
 	var p2 = main.world.presentation
-	check("restart: fresh observations, traces, cues, no old identities", p1 != p2 and p2.obs.records.size() <= 60 and p2.feed.entries.is_empty() and main.world.traces.total() == 0 and main.inspector.selected_id == 0)
+	check("restart: fresh observations, traces, cues, no old identities", p1 != p2 and p2.obs.records.size() <= 60 and p2.feed.entries.is_empty() and main.world.traces.eco == main.world and main.inspector.selected_id == 0)
 	main.go_menu()
 	root.remove_child(main)
 	main.free()

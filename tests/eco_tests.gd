@@ -669,9 +669,9 @@ func e23_pause_restart() -> void:
 	done(w)
 	var main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
-	main.start_run()
+	main.gen_cfg = WorldGenConfig.quick(120); main.start_run(); main.finish_loading()
 	var w1 = main.world
-	main.start_run()
+	main.gen_cfg = WorldGenConfig.quick(120); main.start_run(); main.finish_loading()
 	var w2 = main.world
 	check("restart builds a fresh world (new registry, events, groups)", w1 != w2 and w2.telemetry.events.size() < 200 and w2.next_id < 120)
 	main.go_menu()

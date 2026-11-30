@@ -94,3 +94,10 @@ func config_hash() -> String:
 		if p["usage"] & PROPERTY_USAGE_STORAGE and p["name"] != "script" and not String(p["name"]).begins_with("resource_"):
 			parts.append("%s=%s" % [p["name"], var_to_str(get(p["name"]))])
 	return ("|".join(parts)).sha256_text().substr(0, 12)
+
+
+## Test/tool helper: the shipped configuration with a shorter warmup.
+static func quick(ticks: int) -> WorldGenConfig:
+	var c: WorldGenConfig = load("res://resources/balance/world_gen.tres").duplicate()
+	c.warmup_ticks = ticks
+	return c
