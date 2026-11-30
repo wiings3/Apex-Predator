@@ -731,8 +731,9 @@ func step(dt: float) -> void:
 	traces.step(dt)
 	if presentation:
 		presentation.sim_step(dt)
-	for a in animals:
-		a.update_visual()
+	if visible:   # presentation only; hidden during the warmup (spec 6.2)
+		for a in animals:
+			a.update_visual()
 
 
 func _tick_ecology(dt: float) -> void:

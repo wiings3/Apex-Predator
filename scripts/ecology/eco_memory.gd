@@ -34,15 +34,27 @@ static func add_threat(a: Animal, who: Animal, pos: Vector2, c: float, decay: fl
 
 static func purge(a: Animal) -> void:
 	var now: float = a.eco.sim_time
-	a.threat_mem = a.threat_mem.filter(func(r):
+	# plain loops (same order and result as the former filter() calls; cheaper per tick)
+	var keep: Array = []
+	for r in a.threat_mem:
 		if conf(r, now) <= 0.0:
-			return false
+			continue
 		var w = r["animal"]
 		if w != null and (not is_instance_valid(w) or not w.alive or w.departed) and r["kind"] != &"kill_site":
-			return false
-		return true)
-	a.carcass_mem = a.carcass_mem.filter(func(m): return is_instance_valid(m["cc"]) and not m["cc"].consumed)
-	a.contacts = a.contacts.filter(func(m): return is_instance_valid(m["animal"]) and m["animal"].alive and not m["animal"].departed and now - float(m["t"]) < 60.0)
+			continue
+		keep.append(r)
+	a.threat_mem = keep
+	var cm: Array = []
+	for m in a.carcass_mem:
+		if is_instance_valid(m["cc"]) and not m["cc"].consumed:
+			cm.append(m)
+	a.carcass_mem = cm
+	var ct: Array = []
+	for m in a.contacts:
+		var o = m["animal"]
+		if is_instance_valid(o) and o.alive and not o.departed and now - float(m["t"]) < 60.0:
+			ct.append(m)
+	a.contacts = ct
 	for k in a.alarm_sent.keys():
 		if now - float(a.alarm_sent[k]) > cfg.alarm_cooldown:
 			a.alarm_sent.erase(k)
@@ -92,8 +104,9 @@ static func observe_sites(a: Animal) -> void:
 	if hab == null:
 		return
 	var now: float = a.eco.sim_time
-	for s in hab.sites:
-		var d = a.global_position.distance_to(s.pos)
+	var p: Vector2 = a.global_position
+	for s in hab.sites_in_reach(p, cfg.discover_radius):
+		var d = p.distance_to(s.pos)
 		if d > cfg.discover_radius + s.radius:
 			continue
 		var rec: Dictionary = a.known_sites.get(s.id, {})

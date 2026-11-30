@@ -185,6 +185,15 @@ func cancel() -> void:
 	state = CANCELLED
 
 
+## Generate + populate only (tests / tools): returns with the world at tick 0.
+func prepare() -> int:
+	while state == GENERATE:
+		_generate_one()
+	if state == POPULATE:
+		_populate()
+	return state
+
+
 ## Run to completion synchronously (tests / tools).
 func run_blocking() -> int:
 	while state < DONE:

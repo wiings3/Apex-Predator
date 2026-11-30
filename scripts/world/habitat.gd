@@ -313,6 +313,36 @@ func upkeep_slots() -> void:
 				s.slot_holder[i] = null
 
 
+## Sites whose discs could lie within `r` of p, in site-ID order (coarse 128 px grid
+## built lazily; sites never move). Same result set and order as scanning all sites
+## with the exact distance test applied by the caller.
+var _grid_cells: Dictionary = {}
+var _grid_r: float = -1.0
+const GRID := 128.0
+
+
+func sites_in_reach(p: Vector2, r: float) -> Array:
+	if _grid_r != r:
+		_grid_r = r
+		_grid_cells.clear()
+		var max_rad = 0.0
+		for s in sites:
+			max_rad = maxf(max_rad, s.radius)
+		var reach = r + max_rad
+		for s in sites:
+			var x0 = int(floor((s.pos.x - reach) / GRID))
+			var x1 = int(floor((s.pos.x + reach) / GRID))
+			var y0 = int(floor((s.pos.y - reach) / GRID))
+			var y1 = int(floor((s.pos.y + reach) / GRID))
+			for cy in range(y0, y1 + 1):
+				for cx in range(x0, x1 + 1):
+					var k = Vector2i(cx, cy)
+					if not _grid_cells.has(k):
+						_grid_cells[k] = []
+					_grid_cells[k].append(s)
+	return _grid_cells.get(Vector2i(int(floor(p.x / GRID)), int(floor(p.y / GRID))), [])
+
+
 func sites_near(p: Vector2, r: float, kind: StringName, side: int = 99) -> Array:
 	var out = []
 	for s in sites:
