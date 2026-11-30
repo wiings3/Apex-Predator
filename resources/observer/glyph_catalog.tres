@@ -175,6 +175,86 @@ glyphs = {
 "mask": PackedStringArray("........", "........", ".....###", "#.######", ".######.", "..#..#..", "........", "........"),
 "note": "new: monitor lizard, long tail"
 },
+"burnt": {
+"color": "rock",
+"mask": PackedStringArray("........", "........", ".#...#..", "..#...#.", "........", "...#....", "....#...", "........"),
+"note": "new: burnt ground after a fire"
+},
+"elephant": {
+"color": "rock",
+"mask": PackedStringArray("........", "..####..", ".######.", "########", "#######.", ".#..#.#.", ".#..#.#.", "........"),
+"note": "new: elephant, trunk down"
+},
+"giraffe": {
+"color": "herbivore",
+"mask": PackedStringArray("......##", "......#.", ".....#..", "....#...", "#####...", ".####...", ".#..#...", ".#..#..."),
+"note": "new: giraffe, long neck"
+},
+"wildebeest": {
+"color": "rock",
+"mask": PackedStringArray("........", ".....#.#", "..##.##.", ".######.", "######..", ".#...#..", ".#...#..", "........"),
+"note": "new: wildebeest, humped back, horns"
+},
+"buffalo": {
+"color": "rock",
+"mask": PackedStringArray("........", ".....#.#", ".....###", "#######.", "#######.", ".#...#..", ".#...#..", "........"),
+"note": "new: buffalo, heavy body, boss horns"
+},
+"oryx": {
+"color": "light",
+"mask": PackedStringArray("....#...", ".....#..", "......#.", "......##", "#####.#.", ".####...", ".#..#...", ".#..#..."),
+"note": "new: oryx, long straight horns"
+},
+"ibex": {
+"color": "herbivore",
+"mask": PackedStringArray("....##..", "...#..#.", "......##", "#####.#.", ".####...", ".#..#...", ".#..#...", "........"),
+"note": "new: ibex, curved horns"
+},
+"baboon": {
+"color": "herbivore",
+"mask": PackedStringArray("........", "....##..", "....###.", "..####..", ".#####..", "#.#..#..", "#.#..#..", "........"),
+"note": "new: baboon, hunched, tail"
+},
+"colobus": {
+"color": "light",
+"mask": PackedStringArray("....##..", "...####.", "...###..", "..####..", "..#..#..", ".#......", ".#......", "#......."),
+"note": "new: colobus monkey, hanging tail"
+},
+"ostrich": {
+"color": "light",
+"mask": PackedStringArray(".....##.", ".....#..", ".....#..", ".####...", "######..", "..#.#...", "..#.#...", ".##.##.."),
+"note": "new: ostrich, long neck and legs"
+},
+"leopard": {
+"color": "predator",
+"mask": PackedStringArray("........", "......##", "#....###", ".######.", "..#####.", "..#..#..", "..#..#..", "........"),
+"note": "new: leopard, raised tail"
+},
+"cheetah": {
+"color": "predator",
+"mask": PackedStringArray("........", "......#.", "......##", "#######.", ".#####..", ".#...#..", "#.....#.", "........"),
+"note": "new: cheetah, running stride"
+},
+"wilddog": {
+"color": "herbivore",
+"mask": PackedStringArray("....#.#.", "....###.", "#...####", ".#####..", ".#####..", ".#...#..", ".#...#..", "........"),
+"note": "new: wild dog, round ears"
+},
+"jackal": {
+"color": "dry",
+"mask": PackedStringArray("........", "........", "......#.", ".....###", "#.####..", ".####...", ".#..#...", "........"),
+"note": "new: jackal, small, pointed ears"
+},
+"fisheagle": {
+"color": "light",
+"mask": PackedStringArray("........", "...##...", "#..##..#", "########", "..####..", "...##...", "........", "........"),
+"note": "new: fish eagle, wings spread"
+},
+"flamingo": {
+"color": "light",
+"mask": PackedStringArray("...##...", "..#..#..", ".....#..", "....#...", "..####..", ".#####..", "...#....", "...#...."),
+"note": "new: flamingo, one leg"
+},
 "fallback": {
 "color": "alert",
 "mask": PackedStringArray("..####..", ".#....#.", ".....#..", "....#...", "....#...", "........", "....#...", "........"),

@@ -1,0 +1,1835 @@
+class_name NatureSim
+extends RefCounted
+## Natural History Sandbox: the living world. Owns the landscape (NatureLand) and every
+## animal, stored as parallel packed arrays (no scene node per animal), so a 256x256
+## world can hold thousands of animals. Each animal is born (or is a founder), ages,
+## eats, drinks, flees, hunts, mates, gives birth and dies; every birth records its
+## parents, so the lineage graph is real and survives the death of its members.
+##
+## Behaviour is decided from the animal's own state and its surroundings; nothing here
+## scripts a population outcome. One fixed tick = 1/ticks_per_day of a day. Decisions
+## are staggered (each animal thinks every few ticks); movement, eating and metabolism
+## run every tick. All randomness comes from seeded streams and the iteration order is
+## fixed, so the same seed and the same number of ticks give the same world, whether
+## or not anything is observing it.
+
+enum K { GRAZER, BROWSER, MIXED, CARNIVORE, SCAVENGER, OMNIVORE, FISH, FILTER, INSECTIVORE }
+enum HB { LAND, WATER, AMPHI, AIR }
+enum ST { IDLE, WANDER, GRAZE, DRINK, FLEE, HUNT, EAT, REST, FOLLOW, TRAVEL, SWIM, SOAR, STALK }
+const ST_WORD := ["idle", "wandering", "grazing", "drinking", "fleeing", "hunting", "feeding on a carcass", "resting", "following", "travelling", "swimming", "soaring", "stalking"]
+const KIND_KEYS := ["grazer", "browser", "mixed", "carnivore", "scavenger", "omnivore", "fish", "filter", "insectivore"]
+const HAB_KEYS := ["land", "water", "amphibious", "air"]
+const SOCIAL_KEYS := ["solitary", "herd", "pack", "school", "pair", "loose"]
+enum C { NONE, PREDATION, STARVATION, THIRST, OLD_AGE, STRANDED, FIRE, INJURY, ORPHANED, DROWNED, DISEASE }
+const CAUSE_WORD := ["", "predation", "starvation", "thirst", "old age", "stranded as the water receded", "fire", "injuries", "orphaned", "drowned", "disease"]
+const CELL := 8                     # spatial grid cell, tiles
+const AQ_PER_TILE := 0.08           # fish a wet tile feeds fully
+const ANG_C := [1.0, 0.764842, 0.764842, 0.169967, 0.169967]
+const ANG_S := [0.0, 0.644218, -0.644218, 0.98545, -0.98545]
+const BREED := {"wet": 0, "rains": 1, "any": 2}
+const TERR_R := {"lion": 16.0, "leopard": 9.0, "croc": 6.0, "fisheagle": 7.0}
+
+var cfg: NatureConfig
+var land: NatureLand
+var tab: NatureSpeciesTable
+var seed_text: String
+var tpd: int = 20
+
+# ---- species parameters (index = species id)
+var S: int = 0
+var keys := PackedStringArray()
+var sdata: Array = []
+var p_mass := PackedFloat32Array()
+var p_sprint := PackedFloat32Array()
+var p_cruise := PackedFloat32Array()
+var p_life := PackedFloat32Array()
+var p_mature := PackedFloat32Array()
+var p_gest := PackedFloat32Array()
+var p_inter := PackedFloat32Array()
+var p_intake := PackedFloat32Array()
+var p_thirst := PackedFloat32Array()
+var p_sense := PackedFloat32Array()
+var p_cost := PackedFloat32Array()
+var p_wean := PackedFloat32Array()
+var p_def := PackedFloat32Array()
+var p_terr := PackedFloat32Array()
+var p_kind := PackedInt32Array()
+var p_hab := PackedInt32Array()
+var p_social := PackedInt32Array()
+var p_think := PackedInt32Array()
+var p_lmin := PackedInt32Array()
+var p_lmax := PackedInt32Array()
+var p_gmax := PackedInt32Array()
+var p_breed := PackedInt32Array()
+var p_scav := PackedByteArray()
+var p_haspred := PackedByteArray()
+var p_swim := PackedFloat32Array()     # amphibious speed factor in water (0 = none)
+var p_walk := PackedFloat32Array()     # amphibious speed factor on land
+var p_hthr := PackedFloat32Array()     # energy below which the animal looks for food
+var p_whunt := PackedByteArray()       # hunts along the water's edge
+var p_climber := PackedByteArray()      # can use rock / mountain tiles at full speed
+var p_ambush := PackedByteArray()       # waits and strikes instead of chasing
+var p_travel := PackedFloat32Array()    # purposeful travel speed (tiles per tick)
+var p_mealk := PackedFloat32Array()     # meat that fills the stomach = mealk * mass^0.75 (cold-blooded: less)
+var eats := PackedByteArray()          # [pred * S + prey]: 0 no, 1 any, 2 juveniles / weak only
+var biome_w: Array = []                # per species PackedFloat32Array(9)
+
+# ---- animals (slot arrays)
+var n: int = 0                         # slots in use (high-water mark)
+var a_id := PackedInt32Array()
+var a_sp := PackedInt32Array()
+var a_sex := PackedByteArray()         # 0 female, 1 male
+var a_alive := PackedByteArray()
+var a_state := PackedInt32Array()
+var a_tgt := PackedInt32Array()        # hunt / follow target id
+var a_group := PackedInt32Array()
+var a_mother := PackedInt32Array()
+var a_think := PackedInt32Array()      # ticks until next decision
+var a_timer := PackedInt32Array()      # ticks left in the current action
+var a_x := PackedFloat32Array()
+var a_y := PackedFloat32Array()
+var a_tx := PackedFloat32Array()
+var a_ty := PackedFloat32Array()
+var a_age := PackedFloat32Array()      # days
+var a_energy := PackedFloat32Array()
+var a_hydr := PackedFloat32Array()
+var a_health := PackedFloat32Array()
+var a_preg := PackedFloat32Array()     # days left, < 0 = not pregnant
+var a_mate := PackedInt32Array()       # father of the current pregnancy
+var a_lastb := PackedFloat32Array()    # day of last birth
+var a_gsize := PackedFloat32Array()
+var a_gspeed := PackedFloat32Array()
+var a_gdry := PackedFloat32Array()
+var a_hx := PackedFloat32Array()       # home (territory centre)
+var a_hy := PackedFloat32Array()
+var a_wx := PackedFloat32Array()       # remembered water
+var a_wy := PackedFloat32Array()
+var a_region := PackedInt32Array()
+var a_face := PackedByteArray()        # 1 = facing left
+var a_carc := PackedInt32Array()       # carcass index being eaten
+var a_cf := PackedFloat32Array()       # metabolic cost factor (size gene ^ 0.75)
+var a_goal := PackedByteArray()        # 0 none, 1 food, 2 water, 3 carcass
+var a_last := PackedInt32Array()       # tick of the last upkeep
+var a_rush := PackedByteArray()        # 1 = this rush will end in a kill (rolled at its start)
+var free_slots := PackedInt32Array()
+var slot_of: Dictionary = {}           # id -> slot (living animals)
+var dead_slots := PackedInt32Array()   # freed at the end of the tick
+
+# ---- records: one entry per id ever (index = id), kept after death
+var r_sp := PackedInt32Array([-1])
+var r_sex := PackedByteArray([0])
+var r_mother := PackedInt32Array([0])
+var r_father := PackedInt32Array([0])
+var r_gen := PackedInt32Array([0])
+var r_birth := PackedFloat32Array([0.0])   # day (founders: day 0 minus their age)
+var r_death := PackedFloat32Array([-1.0])
+var r_cause := PackedByteArray([0])
+var r_killer := PackedInt32Array([0])
+var r_founder := PackedByteArray([0])
+var r_region := PackedInt32Array([-1])     # where born / founded
+var r_genes := PackedFloat32Array([1.0, 1.0, 1.0])
+var kids: Dictionary = {}                  # id -> Array[int]
+var final_state: Dictionary = {}           # id -> {x, y, energy, hydr, health, age, state}
+var hist: Dictionary = {}                  # id -> Array[{t, kind, text, ids}]
+const HIST_CAP := 60
+
+# ---- groups
+var g_leader: Dictionary = {}              # group id -> leader id
+var next_group: int = 1
+
+# ---- carcasses
+var carc: Array = []                       # {id (dead animal), sp, x, y, meat, mass, day}
+
+# ---- time and bookkeeping
+var tick: int = 0
+var next_id: int = 1
+var rng := RandomNumberGenerator.new()      # behaviour
+var rng_life := RandomNumberGenerator.new() # births, genes, ageing
+var events: Array = []                      # committed this tick (drained by the adapter)
+var births_total: int = 0
+var deaths_total: int = 0
+var deaths_by: PackedInt32Array = PackedInt32Array()
+var season_births: PackedInt32Array = PackedInt32Array()
+var season_deaths: PackedInt32Array = PackedInt32Array()
+var season_cause: PackedInt32Array = PackedInt32Array()
+var pop := PackedInt32Array()               # living per species
+var pop_peak := PackedInt32Array()
+var pop_samples: Array = []                 # [{day, counts: PackedInt32Array}]
+var cap_reached: bool = false
+var extinct := PackedByteArray()
+var stat: Dictionary = {}                  # dev counters: "<species>:<what>" -> n
+
+# ---- spatial grid (rebuilt every tick)
+var GW: int = 0
+var GH: int = 0
+var g_head := PackedInt32Array()
+var g_next := PackedInt32Array()
+var g_aq := PackedInt32Array()         # aquatic feeders per cell (this tick)
+var g_fr := PackedInt32Array()         # insect eaters per cell (this tick)
+
+
+func _init(p_cfg: NatureConfig, p_seed: String, p_tab: NatureSpeciesTable = null) -> void:
+	cfg = p_cfg
+	seed_text = p_seed
+	tab = p_tab if p_tab else load("res://resources/nature/species.tres")
+	tpd = cfg.ticks_per_day
+	land = NatureLand.new(cfg, seed_text)
+	rng = land.rng("behaviour")
+	rng_life = land.rng("life")
+	_load_species()
+
+
+func _load_species() -> void:
+	keys = tab.order
+	S = keys.size()
+	for arr in [p_mass, p_sprint, p_cruise, p_life, p_mature, p_gest, p_inter, p_intake, p_thirst, p_sense, p_cost, p_wean, p_def, p_terr]:
+		arr.resize(S)
+	for arr in [p_kind, p_hab, p_social, p_think, p_lmin, p_lmax, p_gmax, p_breed]:
+		arr.resize(S)
+	p_scav.resize(S)
+	p_haspred.resize(S)
+	p_climber.resize(S)
+	p_swim.resize(S)
+	p_hthr.resize(S)
+	p_whunt.resize(S)
+	p_walk.resize(S)
+	p_ambush.resize(S)
+	p_travel.resize(S)
+	p_mealk.resize(S)
+	eats.resize(S * S)
+	eats.fill(0)
+	for i in S:
+		var d: Dictionary = tab.table[keys[i]]
+		sdata.append(d)
+		p_mass[i] = d["mass"]
+		p_sprint[i] = d["sprint"]
+		p_cruise[i] = d["cruise"]
+		p_life[i] = d["life"]
+		p_mature[i] = d["mature"]
+		p_gest[i] = d["gest"]
+		p_inter[i] = d["inter"]
+		p_intake[i] = d["intake"]
+		p_thirst[i] = d["thirst"]
+		p_sense[i] = d["sense"]
+		p_cost[i] = d["cost"]
+		p_wean[i] = d["wean"]
+		p_def[i] = d["defense"]
+		p_terr[i] = TERR_R.get(keys[i], 0.0) if d["territorial"] else 0.0
+		p_kind[i] = KIND_KEYS.find(d["kind"])
+		p_hthr[i] = 0.9 if p_kind[i] in [K.GRAZER, K.BROWSER, K.MIXED, K.FILTER, K.INSECTIVORE, K.FISH] else 0.6
+		p_hab[i] = HAB_KEYS.find(d["habitat"])
+		p_social[i] = SOCIAL_KEYS.find(d["social"])
+		p_think[i] = int(round(d["think"] * 1.6))
+		p_lmin[i] = d["litter"][0]
+		p_lmax[i] = d["litter"][1]
+		p_gmax[i] = d["group"][1]
+		p_breed[i] = BREED.get(d["breed"], 2)
+		p_scav[i] = 1 if d["scav"] else 0
+		p_climber[i] = 1 if keys[i] in ["ibex", "leopard", "baboon"] else 0
+		p_swim[i] = 1.8 if keys[i] in ["croc", "turtle", "hippo"] else 0.0
+		p_walk[i] = 1.0 if keys[i] == "hippo" else 0.6
+		p_whunt[i] = 1 if keys[i] in ["heron", "fisheagle", "croc", "monitor"] else 0
+		p_ambush[i] = 1 if d.get("ambush", false) else 0
+		p_mealk[i] = {"croc": 0.12, "monitor": 0.3, "catfish": 0.3, "turtle": 0.3}.get(keys[i], 0.6)
+		p_travel[i] = maxf(0.15, maxf(p_cruise[i] * 1.6, p_sprint[i] * 0.75))
+		var bw := PackedFloat32Array()
+		bw.resize(9)
+		for b in d["biomes"]:
+			bw[NatureLand.B[b]] = d["biomes"][b]
+		biome_w.append(bw)
+	for i in S:
+		var prey: Dictionary = sdata[i]["prey"]
+		for k in prey:
+			var j = keys.find(k)
+			if j >= 0:
+				eats[i * S + j] = 2 if prey[k] == "juv" else 1
+				p_haspred[j] = 1
+	deaths_by.resize(C.size())
+	season_births.resize(S)
+	season_deaths.resize(S)
+	season_cause.resize(C.size())
+	pop.resize(S)
+	pop_peak.resize(S)
+	extinct.resize(S)
+
+
+# =====================================================================================
+# founding
+# =====================================================================================
+func generate() -> void:
+	land.generate()
+	GW = int(ceil(float(land.W) / CELL))
+	GH = int(ceil(float(land.H) / CELL))
+	g_head.resize(GW * GH)
+	g_aq.resize(GW * GH)
+	g_fr.resize(GW * GH)
+	populate()
+
+
+func populate() -> void:
+	var r = land.rng("founders")
+	var area = float(land.N) / 65536.0
+	for si in S:
+		var want = int(round(float(sdata[si]["founders"]) * cfg.start_density * area))
+		var placed = 0
+		var guard = 0
+		while placed < want and guard < want * 40:
+			guard += 1
+			var gmin = int(sdata[si]["group"][0])
+			var gmax = int(sdata[si]["group"][1])
+			var gsize = r.randi_range(gmin, gmax) if p_social[si] in [1, 2, 3] else (2 if p_social[si] == 4 else 1)
+			gsize = mini(gsize, want - placed)
+			var c = _sample_home(si, r)
+			if c.x < 0:
+				continue
+			var gid = next_group if gsize > 1 else 0
+			if gsize > 1:
+				next_group += 1
+			var made = 0
+			for k in gsize:
+				var p = c
+				for t in 12:
+					var q = c + Vector2(r.randf_range(-2.5, 2.5), r.randf_range(-2.5, 2.5))
+					if _valid_home(si, int(q.x), int(q.y)):
+						p = q
+						break
+				var age: float
+				var juv = r.randf() < 0.18 and k > 0
+				if juv:
+					age = r.randf_range(0.05, 0.9) * p_mature[si]
+				else:
+					age = r.randf_range(p_mature[si], p_life[si] * 0.75)
+				var sex = k % 2 if gsize > 1 else r.randi() % 2
+				var id = _spawn(si, p.x, p.y, sex, age, 0, 0, 1, gid, Vector3(1.0 + r.randfn(0, 0.03), 1.0 + r.randfn(0, 0.03), 1.0 + r.randfn(0, 0.03)))
+				r_founder[id] = 1
+				var s = slot_of[id]
+				a_energy[s] = r.randf_range(0.65, 0.95)
+				a_hydr[s] = r.randf_range(0.7, 1.0)
+				if gid > 0 and made == 0:
+					g_leader[gid] = id
+				made += 1
+			placed += made
+	_rebuild_grid()
+	_count_pop()
+	for si in S:
+		pop_peak[si] = pop[si]
+	_sample_pop()
+
+
+func _sample_home(si: int, r: RandomNumberGenerator) -> Vector2:
+	var bw: PackedFloat32Array = biome_w[si]
+	var best = Vector2(-1, -1)
+	var best_w = 0.0
+	for t in 24:
+		var x = r.randi_range(2, land.W - 3)
+		var y = r.randi_range(2, land.H - 3)
+		if not _valid_home(si, x, y):
+			continue
+		if p_thirst[si] >= 0.08 and land.near_d[y * land.W + x] > 16:
+			continue
+		var w = bw[land.biome[y * land.W + x]] * r.randf()
+		if w > best_w:
+			best_w = w
+			best = Vector2(x + 0.5, y + 0.5)
+	return best
+
+
+func _valid_home(si: int, x: int, y: int) -> bool:
+	if not land.inside(x, y):
+		return false
+	var i = y * land.W + x
+	var w = land.water[i]
+	match p_hab[si]:
+		HB.WATER:
+			return w > 0
+		HB.AMPHI:
+			return w > 0 or land.near_d[i] <= 1
+		HB.AIR:
+			return w < 2
+		_:
+			return w == 0 and (land.elev[i] < land.mountain_e or p_climber[si] == 1)
+
+
+## Create an animal and its permanent record. Returns its id.
+func _spawn(si: int, x: float, y: float, sex: int, age: float, mother: int, father: int, gen: int, gid: int, genes: Vector3) -> int:
+	var s: int
+	if free_slots.size() > 0:
+		s = free_slots[free_slots.size() - 1]
+		free_slots.resize(free_slots.size() - 1)
+	else:
+		s = n
+		n += 1
+		for arr in [a_id, a_sp, a_state, a_tgt, a_group, a_mother, a_think, a_timer, a_mate, a_region, a_carc, a_last]:
+			arr.append(0)
+		for arr in [a_x, a_y, a_tx, a_ty, a_age, a_energy, a_hydr, a_health, a_preg, a_lastb, a_gsize, a_gspeed, a_gdry, a_hx, a_hy, a_wx, a_wy, a_cf]:
+			arr.append(0.0)
+		a_sex.append(0)
+		a_alive.append(0)
+		a_face.append(0)
+		a_goal.append(0)
+		a_rush.append(0)
+		g_next.append(-1)
+	var id = next_id
+	next_id += 1
+	a_id[s] = id
+	a_sp[s] = si
+	a_sex[s] = sex
+	a_alive[s] = 1
+	a_state[s] = ST.IDLE
+	a_tgt[s] = 0
+	a_group[s] = gid
+	a_mother[s] = mother
+	a_think[s] = (id * 7) % maxi(1, p_think[si])
+	a_timer[s] = 0
+	a_x[s] = x
+	a_y[s] = y
+	a_tx[s] = x
+	a_ty[s] = y
+	a_age[s] = age
+	a_energy[s] = 0.8
+	a_hydr[s] = 1.0
+	a_health[s] = 1.0
+	a_preg[s] = -1.0
+	a_mate[s] = 0
+	a_lastb[s] = -1e6
+	a_gsize[s] = genes.x
+	a_gspeed[s] = genes.y
+	a_gdry[s] = genes.z
+	a_hx[s] = x
+	a_hy[s] = y
+	a_wx[s] = -1.0
+	a_wy[s] = -1.0
+	a_face[s] = 0
+	a_carc[s] = -1
+	a_goal[s] = 0
+	a_cf[s] = pow(genes.x, 0.75)
+	a_last[s] = tick
+	var ti = _tile(x, y)
+	a_region[s] = land.region[ti]
+	slot_of[id] = s
+	r_sp.append(si)
+	r_sex.append(sex)
+	r_mother.append(mother)
+	r_father.append(father)
+	r_gen.append(gen)
+	r_birth.append(day_f() - age)
+	r_death.append(-1.0)
+	r_cause.append(0)
+	r_killer.append(0)
+	r_founder.append(0)
+	r_region.append(land.region[ti])
+	r_genes.append(genes.x)
+	r_genes.append(genes.y)
+	r_genes.append(genes.z)
+	return id
+
+
+# =====================================================================================
+# time
+# =====================================================================================
+func day_f() -> float:
+	return float(tick) / tpd
+
+
+var profile: bool = false
+var prof: Dictionary = {"land": 0, "grid": 0, "think": 0, "act": 0, "meta": 0, "daily": 0}
+
+
+func step() -> void:
+	tick += 1
+	var t0 = Time.get_ticks_usec() if profile else 0
+	land.step()
+	for e in land.events:
+		_commit(e["kind"], e["text"], [], true)
+	land.events.clear()
+	if profile:
+		prof["land"] += Time.get_ticks_usec() - t0
+		t0 = Time.get_ticks_usec()
+	if tick % tpd == 0:
+		_daily()
+	if profile:
+		prof["daily"] += Time.get_ticks_usec() - t0
+		t0 = Time.get_ticks_usec()
+	_rebuild_grid()
+	if profile:
+		prof["grid"] += Time.get_ticks_usec() - t0
+	if profile:
+		_step_animals_profiled()
+	else:
+		for s in n:
+			if a_alive[s] == 0:
+				continue
+			a_think[s] -= 1
+			if a_think[s] <= 0:
+				_upkeep(s, float(tick - a_last[s]))
+				a_last[s] = tick
+				if a_alive[s] == 0:
+					continue
+				a_think[s] = p_think[a_sp[s]]
+				_think(s)
+			if a_alive[s] == 1:
+				var st = a_state[s]
+				if st == ST.GRAZE or st == ST.DRINK or st == ST.EAT or st == ST.REST or st == ST.IDLE:
+					if a_timer[s] > 0:
+						a_timer[s] -= 1
+				else:
+					_tick(s)
+	for s in dead_slots:
+		free_slots.append(s)
+	dead_slots.resize(0)
+
+
+func _step_animals_profiled() -> void:
+	for s in n:
+		if a_alive[s] == 0:
+			continue
+		a_think[s] -= 1
+		var t0 = Time.get_ticks_usec()
+		if a_think[s] <= 0:
+			_upkeep(s, float(tick - a_last[s]))
+			a_last[s] = tick
+			var t1 = Time.get_ticks_usec()
+			prof["meta"] += t1 - t0
+			t0 = t1
+			if a_alive[s] == 0:
+				continue
+			a_think[s] = p_think[a_sp[s]]
+			_think(s)
+		var t2 = Time.get_ticks_usec()
+		prof["think"] += t2 - t0
+		if a_alive[s] == 1:
+			_tick(s)
+		prof["act"] += Time.get_ticks_usec() - t2
+
+
+func _rebuild_grid() -> void:
+	g_head.fill(-1)
+	g_aq.fill(0)
+	g_fr.fill(0)
+	for s in n:
+		if a_alive[s] == 0:
+			continue
+		var c = clampi(int(a_y[s]) / CELL, 0, GH - 1) * GW + clampi(int(a_x[s]) / CELL, 0, GW - 1)
+		g_next[s] = g_head[c]
+		g_head[c] = s
+		var kk = p_kind[a_sp[s]]
+		if p_hab[a_sp[s]] == HB.WATER:
+			g_aq[c] += 1
+		elif kk == K.INSECTIVORE or kk == K.OMNIVORE:
+			g_fr[c] += 1
+
+
+func _tile(x: float, y: float) -> int:
+	return clampi(int(y), 0, land.H - 1) * land.W + clampi(int(x), 0, land.W - 1)
+
+
+# =====================================================================================
+# decisions
+# =====================================================================================
+func _is_juvenile(s: int) -> bool:
+	return a_age[s] < p_mature[a_sp[s]]
+
+
+func _nursing(s: int) -> bool:
+	return a_age[s] < p_wean[a_sp[s]] * p_mature[a_sp[s]]
+
+
+func _vulnerable(s: int) -> bool:
+	var si = a_sp[s]
+	return a_age[s] < p_mature[si] * 0.6 or a_health[s] < 0.45 or a_age[s] > p_life[si] * 1.05
+
+
+func _think(s: int) -> void:
+	var si = a_sp[s]
+	var x = a_x[s]
+	var y = a_y[s]
+	var ti = _tile(x, y)
+	# region change (history)
+	var rg = land.region[ti]
+	if rg != a_region[s]:
+		a_region[s] = rg
+		if p_social[si] != 3 and (a_group[s] == 0 or g_leader.get(a_group[s], 0) == a_id[s]):
+			var gn = _group_size(a_group[s]) if a_group[s] > 0 else 1
+			_commit("moved", "%s entered %s" % [name_of(a_id[s]), land.regions[rg]["name"]], [a_id[s]], gn >= 6 and p_hab[si] != HB.WATER, {"group_n": gn})
+	# fire nearby: everyone runs from it
+	if not land.fires.is_empty() and _fire_near(x, y, 3):
+		_flee_from(s, _fire_center(x, y, 3), 10)
+		return
+	# fleeing continues for a while
+	if a_state[s] == ST.FLEE and a_timer[s] > 0:
+		return
+	# predators
+	if p_haspred[si] == 1:
+		var p = _nearest_threat(s)
+		if p >= 0:
+			_flee_from(s, Vector2(a_x[p], a_y[p]), 8)
+			_alarm_group(s)
+			return
+	match p_hab[si]:
+		HB.WATER:
+			_think_aquatic(s, ti)
+			return
+	var parched = p_thirst[si] > 0.0 and a_hydr[s] < 0.2
+	if (a_state[s] == ST.HUNT or a_state[s] == ST.STALK) and a_timer[s] > 0 and slot_of.has(a_tgt[s]) and not parched:
+		return
+	if a_state[s] == ST.EAT and a_carc[s] >= 0 and a_carc[s] < carc.size() and carc[a_carc[s]]["meat"] > 0.0 and a_energy[s] < 0.97 and not parched:
+		return
+	# juveniles stay with their mother while nursing
+	if _nursing(s) and slot_of.has(a_mother[s]):
+		var m = slot_of[a_mother[s]]
+		if Vector2(a_x[m] - x, a_y[m] - y).length() > 1.5:
+			_go(s, a_x[m] + rng.randf_range(-0.8, 0.8), a_y[m] + rng.randf_range(-0.8, 0.8), ST.FOLLOW)
+		else:
+			a_state[s] = ST.REST
+		return
+	# thirst
+	if p_thirst[si] > 0.0 and a_hydr[s] < 0.45:
+		if _seek_water(s, ti):
+			return
+	# hunger
+	var hungry = a_energy[s] < p_hthr[si]
+	if hungry and _seek_food(s, ti):
+		return
+	# breeding
+	if a_sex[s] == 0 and a_preg[s] < 0.0 and not _is_juvenile(s):
+		_try_mate(s)
+	# social cohesion / home range / rest
+	_idle(s, ti)
+
+
+func _group_size(gid: int) -> int:
+	var c = 0
+	var lid = g_leader.get(gid, 0)
+	if lid == 0:
+		return 0
+	# members are counted lazily from the leader's neighbourhood (cheap, approximate)
+	var ls = slot_of.get(lid, -1)
+	if ls < 0:
+		return 0
+	for s2 in _near(a_x[ls], a_y[ls], 10.0):
+		if a_group[s2] == gid:
+			c += 1
+	return c
+
+
+## Living slots within r tiles of (x, y) (spatial grid).
+func _near(x: float, y: float, r: float) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	var c0x = clampi(int(x - r) / CELL, 0, GW - 1)
+	var c1x = clampi(int(x + r) / CELL, 0, GW - 1)
+	var c0y = clampi(int(y - r) / CELL, 0, GH - 1)
+	var c1y = clampi(int(y + r) / CELL, 0, GH - 1)
+	var r2 = r * r
+	for cy in range(c0y, c1y + 1):
+		for cx in range(c0x, c1x + 1):
+			var s = g_head[cy * GW + cx]
+			while s >= 0:
+				var dx = a_x[s] - x
+				var dy = a_y[s] - y
+				if dx * dx + dy * dy <= r2 and a_alive[s] == 1:
+					out.append(s)
+				s = g_next[s]
+	return out
+
+
+func _nearest_threat(s: int) -> int:
+	var si = a_sp[s]
+	var r = maxf(4.0, p_sense[si] * 0.7)
+	var best = -1
+	var bd = INF
+	var vul = _vulnerable(s)
+	var x = a_x[s]
+	var y = a_y[s]
+	var c0x = clampi(int(x - r) / CELL, 0, GW - 1)
+	var c1x = clampi(int(x + r) / CELL, 0, GW - 1)
+	var c0y = clampi(int(y - r) / CELL, 0, GH - 1)
+	var c1y = clampi(int(y + r) / CELL, 0, GH - 1)
+	for cy in range(c0y, c1y + 1):
+		for cx in range(c0x, c1x + 1):
+			var o = g_head[cy * GW + cx]
+			while o >= 0:
+				var e = eats[a_sp[o] * S + si]
+				if e > 0 and (e == 1 or vul) and a_alive[o] == 1 and not _nursing(o):
+					var dx = a_x[o] - x
+					var dy = a_y[o] - y
+					var d = dx * dx + dy * dy
+					# a hunting predator is fled from at range; a resting one only up close
+					# a rushing hunter is fled from when it targets this animal or is close;
+					# a resting or stalking one is noticed only up close
+					var lim = 2.25
+					if a_state[o] == ST.HUNT and p_ambush[a_sp[o]] == 0:
+						lim = r * r if a_tgt[o] == a_id[s] else r * r * 0.25
+					if d < lim and d < bd:
+						bd = d
+						best = o
+				o = g_next[o]
+	return best
+
+
+func _flee_from(s: int, from: Vector2, dist: float) -> void:
+	var v = Vector2(a_x[s], a_y[s]) - from
+	if v.length() < 0.01:
+		v = Vector2.from_angle(rng.randf() * TAU)
+	v = v.normalized()
+	# pick the best of a few escape headings that stays on usable ground
+	var best = Vector2(a_x[s], a_y[s]) + v * dist
+	for k in [0.0, 0.6, -0.6, 1.2, -1.2]:
+		var d = v.rotated(k)
+		var p = Vector2(a_x[s], a_y[s]) + d * dist
+		if _can_stand(a_sp[s], int(p.x), int(p.y)):
+			best = p
+			break
+	_go(s, best.x, best.y, ST.FLEE)
+	a_timer[s] = 20
+
+
+func _alarm_group(s: int) -> void:
+	var gid = a_group[s]
+	for o in _near(a_x[s], a_y[s], 6.0):
+		if o != s and (a_sp[o] == a_sp[s] or (gid > 0 and a_group[o] == gid)) and a_state[o] != ST.FLEE:
+			a_think[o] = mini(a_think[o], 1)
+
+
+func _fire_near(x: float, y: float, r: int) -> bool:
+	for dy in range(-r, r + 1):
+		for dx in range(-r, r + 1):
+			var tx = int(x) + dx
+			var ty = int(y) + dy
+			if land.inside(tx, ty) and land.fires.has(ty * land.W + tx):
+				return true
+	return false
+
+
+func _fire_center(x: float, y: float, r: int) -> Vector2:
+	var c = Vector2.ZERO
+	var k = 0
+	for dy in range(-r, r + 1):
+		for dx in range(-r, r + 1):
+			var tx = int(x) + dx
+			var ty = int(y) + dy
+			if land.inside(tx, ty) and land.fires.has(ty * land.W + tx):
+				c += Vector2(tx + 0.5, ty + 0.5)
+				k += 1
+	return c / maxf(1.0, k)
+
+
+# ---- water
+func _drinkable(i: int) -> bool:
+	return land.water[i] > 0
+
+
+func _adjacent_water(x: float, y: float) -> int:
+	var tx = int(x)
+	var ty = int(y)
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			if land.inside(tx + dx, ty + dy):
+				var j = (ty + dy) * land.W + tx + dx
+				if land.water[j] > 0:
+					return j
+	return -1
+
+
+func _seek_water(s: int, ti: int) -> bool:
+	var x = a_x[s]
+	var y = a_y[s]
+	var j = _adjacent_water(x, y)
+	if j >= 0:
+		a_state[s] = ST.DRINK
+		a_timer[s] = 12
+		a_wx[s] = j % land.W + 0.5
+		a_wy[s] = j / land.W + 0.5
+		a_face[s] = 1 if (j % land.W) < int(x) else a_face[s]
+		return true
+	# remembered water, if it is still there
+	if a_wx[s] >= 0.0:
+		var mi = _tile(a_wx[s], a_wy[s])
+		if land.water[mi] > 0:
+			if not (a_goal[s] == 2 and a_state[s] == ST.TRAVEL):
+				_go_near_water(s, a_wx[s], a_wy[s])
+			a_goal[s] = 2
+			return true
+		a_wx[s] = -1.0
+	var w = land.find_water(int(x), int(y), int(p_sense[a_sp[s]] * 4.0) + 24)
+	if w >= 0:
+		a_wx[s] = w % land.W + 0.5
+		a_wy[s] = w / land.W + 0.5
+		_go_near_water(s, a_wx[s], a_wy[s])
+		a_goal[s] = 2
+		return true
+	# none known within reach: wander far (thirst drives dispersal)
+	var ang = rng.randf() * TAU
+	_go(s, x + cos(ang) * 20.0, y + sin(ang) * 20.0, ST.TRAVEL)
+	return true
+
+
+func _go_near_water(s: int, wx: float, wy: float) -> void:
+	# stop on the bank: the travel step ends next to the water
+	var d = Vector2(wx - a_x[s], wy - a_y[s])
+	var l = d.length()
+	if l > 1.2 and p_hab[a_sp[s]] == HB.LAND:
+		d = d * ((l - 0.9) / l)
+	_go(s, a_x[s] + d.x, a_y[s] + d.y, ST.TRAVEL)
+
+
+# ---- food
+func _seek_food(s: int, ti: int) -> bool:
+	var si = a_sp[s]
+	match p_kind[si]:
+		K.GRAZER, K.BROWSER, K.MIXED:
+			return _forage(s, ti)
+		K.OMNIVORE:
+			if _scavenge(s, p_sense[si]):
+				return true
+			if a_energy[s] < 0.5 and _hunt(s):
+				return true
+			return _forage(s, ti)
+		K.CARNIVORE:
+			# go back to a known kill or carrion first; hunt only when really hungry
+			if p_scav[si] == 1 and _scavenge(s, p_sense[si] * 1.6):
+				return true
+			if a_energy[s] > 0.5 and p_hab[si] == HB.LAND:
+				return false
+			if keys[si] == "catfish":
+				if a_energy[s] < 0.5 and _hunt(s):
+					return true
+				a_state[s] = ST.SWIM
+				return false
+			if _hunt(s):
+				return true
+			return _search(s)
+		K.SCAVENGER:
+			if _scavenge(s, p_sense[si]):
+				return true
+			return false
+		K.FILTER:
+			return _filter_feed(s, ti)
+		K.INSECTIVORE:
+			return _insects(s, ti)
+		K.FISH:
+			return _graze_water(s, ti)
+	return false
+
+
+func _food_at(si: int, i: int) -> float:
+	match p_kind[si]:
+		K.GRAZER:
+			return land.grass[i]
+		K.BROWSER:
+			var t = land.tree[i]
+			return t if keys[si] != "colobus" or t > 0.45 else 0.0
+		_:
+			return maxf(land.grass[i], land.tree[i] * 0.8)
+
+
+func _forage(s: int, ti: int) -> bool:
+	var si = a_sp[s]
+	var here = _food_at(si, ti)
+	if here > 0.18:
+		a_state[s] = ST.GRAZE
+		a_goal[s] = 0
+		a_timer[s] = 10
+		return true
+	# keep going to food already chosen
+	if a_goal[s] == 1 and a_state[s] == ST.TRAVEL and Vector2(a_tx[s] - a_x[s], a_ty[s] - a_y[s]).length() > 0.6:
+		return true
+	# sample nearby ground (and the herd's direction) for better food
+	var x = a_x[s]
+	var y = a_y[s]
+	var best = Vector2(-1, -1)
+	var bs = here
+	var rad = 6.0 if a_energy[s] > 0.4 else 14.0
+	for k in 10:
+		var px = x + rng.randf_range(-rad, rad)
+		var py = y + rng.randf_range(-rad, rad)
+		if not land.inside(int(px), int(py)) or not _can_stand(si, int(px), int(py)):
+			continue
+		var v = _food_at(si, _tile(px, py)) - 0.01 * Vector2(px - x, py - y).length()
+		if v > bs:
+			bs = v
+			best = Vector2(px, py)
+	if best.x >= 0.0:
+		_go(s, best.x, best.y, ST.TRAVEL)
+		a_goal[s] = 1
+		return true
+	if here > 0.05:
+		a_state[s] = ST.GRAZE
+		a_timer[s] = 6
+		return true
+	# nothing here: move on in a random direction (hunger drives range shifts)
+	var ang = rng.randf() * TAU
+	_go(s, x + cos(ang) * rad * 1.5, y + sin(ang) * rad * 1.5, ST.TRAVEL)
+	a_goal[s] = 1
+	return true
+
+
+func _graze_water(s: int, ti: int) -> bool:
+	# fish and turtles feed in the water they are in; they move to find less crowded water
+	if land.water[ti] > 0:
+		a_state[s] = ST.SWIM
+		return false
+	return false
+
+
+func _filter_feed(s: int, ti: int) -> bool:
+	if land.water[ti] == 1 and land.lake[ti] >= 0:
+		a_state[s] = ST.GRAZE
+		a_timer[s] = 10
+		return true
+	var w = land.find_shallow_lake(int(a_x[s]), int(a_y[s]), 90)
+	if w >= 0:
+		_go(s, w % land.W + 0.5, w / land.W + 0.5, ST.TRAVEL)
+		return true
+	var ang = rng.randf() * TAU
+	_go(s, a_x[s] + cos(ang) * 30.0, a_y[s] + sin(ang) * 30.0, ST.TRAVEL)
+	return true
+
+
+func _insects(s: int, ti: int) -> bool:
+	if land.moist[ti] > 0.45 or land.water[ti] > 0 or land.near_d[ti] <= 1:
+		a_state[s] = ST.GRAZE
+		a_timer[s] = 8
+		return true
+	var w = land.find_water(int(a_x[s]), int(a_y[s]), 30)
+	if w >= 0:
+		_go(s, w % land.W + 0.5, w / land.W + 0.5, ST.TRAVEL)
+		return true
+	return false
+
+
+## No prey in sight: range out to look for it (or follow the pack leader).
+func _search(s: int) -> bool:
+	var si = a_sp[s]
+	if a_goal[s] == 1 and a_state[s] == ST.TRAVEL and Vector2(a_tx[s] - a_x[s], a_ty[s] - a_y[s]).length() > 0.6:
+		return true
+	if a_group[s] > 0 and g_leader.get(a_group[s], 0) != a_id[s] and slot_of.has(g_leader.get(a_group[s], 0)):
+		return false
+	var ang = rng.randf() * TAU
+	var d = p_sense[si] * 1.2
+	var tx = a_x[s] + cos(ang) * d
+	var ty = a_y[s] + sin(ang) * d
+	if _water_hunter(si):
+		# fishers look along the water
+		var w = land.find_water(int(tx), int(ty), 40)
+		if w < 0:
+			return false
+		tx = w % land.W + 0.5
+		ty = w / land.W + 0.5
+	if p_terr[si] > 0.0 and Vector2(tx - a_hx[s], ty - a_hy[s]).length() > p_terr[si] * 1.6:
+		tx = a_hx[s] + (a_hx[s] - a_x[s]) * 0.5
+		ty = a_hy[s] + (a_hy[s] - a_y[s]) * 0.5
+	if not _can_stand(si, int(tx), int(ty)):
+		return false
+	_go(s, tx, ty, ST.TRAVEL)
+	a_goal[s] = 1
+	return true
+
+
+func _scavenge(s: int, r: float) -> bool:
+	var best = -1
+	var bd = r * r
+	var x = a_x[s]
+	var y = a_y[s]
+	for ci in carc.size():
+		var c = carc[ci]
+		if c["meat"] <= 0.0:
+			continue
+		var dx = c["x"] - x
+		var dy = c["y"] - y
+		var d = dx * dx + dy * dy
+		if d < bd and _can_stand(a_sp[s], int(c["x"]), int(c["y"])):
+			bd = d
+			best = ci
+	if best < 0:
+		return false
+	a_carc[s] = best
+	if bd < 0.8:
+		a_state[s] = ST.EAT
+		a_timer[s] = 20
+	else:
+		_go(s, carc[best]["x"], carc[best]["y"], ST.TRAVEL)
+	return true
+
+
+func _hunt(s: int) -> bool:
+	var si = a_sp[s]
+	var r = p_sense[si]
+	var x = a_x[s]
+	var y = a_y[s]
+	var best = -1
+	var bv = -INF
+	var mass = p_mass[si] * a_gsize[s] * (0.3 if _is_juvenile(s) else 1.0)
+	var meal = p_mealk[si] * pow(mass, 0.75)
+	var seen := {}
+	var cand := PackedInt32Array()
+	for o in _near(x, y, r):
+		var e = eats[si * S + a_sp[o]]
+		if e == 0 or o == s:
+			continue
+		if e == 2 and not _vulnerable(o):
+			continue
+		if not _reachable_prey(s, o):
+			continue
+		seen[a_sp[o]] = int(seen.get(a_sp[o], 0)) + 1
+		cand.append(o)
+	for o in cand:
+		var d = Vector2(a_x[o] - x, a_y[o] - y).length()
+		var pm = p_mass[a_sp[o]] * (0.3 if _is_juvenile(o) else 1.0)
+		if pm < meal * 0.04:
+			continue                                # not worth the effort
+		# prefer close, weak, and prey worth the effort (not far bigger than the hunter group)
+		# search image: hunters key on the prey they keep meeting, so a species that has
+		# become locally rare is passed over more often (prey switching)
+		var v = -d + (3.0 if _vulnerable(o) else 0.0) + 2.0 * minf(1.0, pm / meal) - maxf(0.0, pm / maxf(1.0, mass) - 3.0)
+		v += 3.0 * log(float(seen[a_sp[o]]))
+		if v > bv:
+			bv = v
+			best = o
+	if best < 0:
+		return false
+	a_tgt[s] = a_id[best]
+	_stat(si, "hunt")
+	if p_ambush[si] == 1:
+		a_state[s] = ST.HUNT
+		a_timer[s] = 30
+	else:
+		# approach unseen first; the chase starts close
+		a_state[s] = ST.STALK
+		a_timer[s] = 80
+	# pack members join the hunt
+	if p_social[si] == 2 and a_group[s] > 0:
+		for o in _near(x, y, 8.0):
+			if o != s and a_group[o] == a_group[s] and a_state[o] != ST.HUNT and a_state[o] != ST.STALK and not _nursing(o) and a_energy[o] < 0.9:
+				a_state[o] = ST.STALK
+				a_tgt[o] = a_id[best]
+				a_timer[o] = 80
+	return true
+
+
+## Habitat rules for who can catch whom: crocodiles strike only at the water's edge,
+## fish and herons only in or by water, land hunters only on ground they can stand on.
+func _reachable_prey(s: int, o: int) -> bool:
+	var si = a_sp[s]
+	var oi = _tile(a_x[o], a_y[o])
+	match keys[si]:
+		"croc":
+			return land.water[oi] > 0 or land.near_d[oi] <= 1
+		"catfish":
+			return land.water[oi] > 0
+		"heron", "fisheagle":
+			return land.water[oi] < 2 or p_hab[a_sp[o]] == HB.WATER
+		"monitor":
+			return land.near_d[oi] <= 3
+	if p_hab[a_sp[o]] == HB.WATER:
+		return false
+	if p_hab[a_sp[o]] == HB.AIR and land.water[oi] > 0:
+		return false
+	return _can_stand(si, oi % land.W, oi / land.W)
+
+
+func _think_aquatic(s: int, ti: int) -> void:
+	var si = a_sp[s]
+	if land.water[ti] == 0:
+		_strand_escape(s)
+		return
+	if keys[si] == "catfish" and a_energy[s] < 0.6 and _hunt(s):
+		return
+	if a_sex[s] == 0 and a_preg[s] < 0.0 and not _is_juvenile(s):
+		_try_mate(s)
+	# schools drift together; everyone moves toward less crowded, deeper water
+	var x = a_x[s]
+	var y = a_y[s]
+	var best = Vector2(x, y)
+	var bv = -INF
+	for k in 6:
+		var px = x + rng.randf_range(-6.0, 6.0)
+		var py = y + rng.randf_range(-6.0, 6.0)
+		var j = _tile(px, py)
+		if not land.inside(int(px), int(py)) or land.water[j] == 0:
+			continue
+		var v = float(land.water[j]) + rng.randf() * 0.5
+		var cj = clampi(int(py) / CELL, 0, GH - 1) * GW + clampi(int(px) / CELL, 0, GW - 1)
+		v -= float(g_aq[cj]) / maxf(1.0, land.wet_in_cell(cj % GW, cj / GW, CELL) * AQ_PER_TILE) * 0.5
+		if a_group[s] > 0:
+			var lid = g_leader.get(a_group[s], 0)
+			var ls = slot_of.get(lid, -1)
+			if ls >= 0 and ls != s:
+				v -= 0.15 * Vector2(a_x[ls] - px, a_y[ls] - py).length()
+		if v > bv:
+			bv = v
+			best = Vector2(px, py)
+	_go(s, best.x, best.y, ST.SWIM)
+
+
+func _strand_escape(s: int) -> void:
+	var tx = int(a_x[s])
+	var ty = int(a_y[s])
+	for r in range(1, 3):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if land.inside(tx + dx, ty + dy) and land.water[(ty + dy) * land.W + tx + dx] > 0:
+					a_x[s] = tx + dx + 0.5
+					a_y[s] = ty + dy + 0.5
+					a_tx[s] = a_x[s]
+					a_ty[s] = a_y[s]
+					return
+	# trapped: no water within reach
+	a_state[s] = ST.IDLE
+
+
+# ---- breeding
+func _season_ok(si: int) -> bool:
+	match p_breed[si]:
+		0:
+			return land.season_index() == 0 or land.season_index() == 3
+		1:
+			return land.season_index() == 3
+	return true
+
+
+func _try_mate(s: int) -> void:
+	var si = a_sp[s]
+	if a_energy[s] < 0.6 or a_health[s] < 0.6 or day_f() - a_lastb[s] < p_inter[si] or not _season_ok(si):
+		return
+	if rng_life.randf() > 0.3:
+		return
+	var best = -1
+	var bd = INF
+	for o in _near(a_x[s], a_y[s], maxf(4.0, p_sense[si] * 0.8)):
+		if a_sp[o] == si and a_sex[o] == 1 and not _is_juvenile(o) and a_health[o] > 0.4:
+			var d = Vector2(a_x[o] - a_x[s], a_y[o] - a_y[s]).length_squared()
+			if d < bd:
+				bd = d
+				best = o
+	if best < 0:
+		return
+	a_preg[s] = p_gest[si]
+	a_mate[s] = a_id[best]
+	_commit("mate", "%s mated with %s" % [name_of(a_id[s]), name_of(a_id[best])], [a_id[s], a_id[best]], false)
+
+
+# ---- idle: herds follow their leader, territorial animals keep to their range
+func _idle(s: int, ti: int) -> void:
+	var si = a_sp[s]
+	var x = a_x[s]
+	var y = a_y[s]
+	var gid = a_group[s]
+	if gid > 0:
+		var lid = g_leader.get(gid, 0)
+		var ls = slot_of.get(lid, -1)
+		if ls < 0:
+			# leader gone: the oldest member nearby takes over
+			_elect_leader(gid, s)
+			ls = slot_of.get(g_leader.get(gid, 0), -1)
+		if ls >= 0 and ls != s:
+			var d = Vector2(a_x[ls] - x, a_y[ls] - y).length()
+			if d > 3.0:
+				_go(s, a_x[ls] + rng.randf_range(-2.0, 2.0), a_y[ls] + rng.randf_range(-2.0, 2.0), ST.FOLLOW)
+				return
+	if p_terr[si] > 0.0 and not _is_juvenile(s):
+		var hd = Vector2(a_hx[s] - x, a_hy[s] - y).length()
+		if hd > p_terr[si]:
+			_go(s, a_hx[s] + rng.randf_range(-3, 3), a_hy[s] + rng.randf_range(-3, 3), ST.TRAVEL)
+			return
+	# dispersal: young males leave the natal group at maturity
+	if gid > 0 and a_sex[s] == 1 and p_social[si] in [1, 2] and a_age[s] > p_mature[si] and a_age[s] < p_mature[si] * 1.5 and g_leader.get(gid, 0) != a_id[s] and rng.randf() < 0.01:
+		var ng = next_group
+		next_group += 1
+		a_group[s] = ng
+		g_leader[ng] = a_id[s]
+		var ang = rng.randf() * TAU
+		_go(s, x + cos(ang) * 30.0, y + sin(ang) * 30.0, ST.TRAVEL)
+		a_hx[s] = a_tx[s]
+		a_hy[s] = a_ty[s]
+		_commit("disperse", "%s left its group to find its own range" % name_of(a_id[s]), [a_id[s]], false)
+		return
+	if p_kind[si] == K.SCAVENGER or (p_hab[si] == HB.AIR and keys[si] == "vulture"):
+		if a_state[s] != ST.SOAR or Vector2(a_tx[s] - x, a_ty[s] - y).length() < 1.0:
+			var ang = rng.randf() * TAU
+			_go(s, clampf(x + cos(ang) * 18.0, 2, land.W - 3), clampf(y + sin(ang) * 18.0, 2, land.H - 3), ST.SOAR)
+		return
+	if rng.randf() < 0.45:
+		a_state[s] = ST.REST
+		return
+	var cx = x
+	var cy = y
+	if p_hab[si] == HB.AMPHI and keys[si] in ["croc", "hippo", "turtle"]:
+		# basking and resting stay at the water
+		var w = _adjacent_water(x, y)
+		if w < 0:
+			var f = land.find_water(int(x), int(y), 20)
+			if f >= 0:
+				_go(s, f % land.W + 0.5, f / land.W + 0.5, ST.TRAVEL)
+				return
+	for k in 4:
+		var px = cx + rng.randf_range(-4.0, 4.0)
+		var py = cy + rng.randf_range(-4.0, 4.0)
+		if land.inside(int(px), int(py)) and _can_stand(si, int(px), int(py)):
+			_go(s, px, py, ST.WANDER)
+			return
+	a_state[s] = ST.REST
+
+
+func _elect_leader(gid: int, s: int) -> void:
+	var best = s
+	for o in _near(a_x[s], a_y[s], 12.0):
+		if a_group[o] == gid and a_age[o] > a_age[best]:
+			best = o
+	g_leader[gid] = a_id[best]
+
+
+func _go(s: int, tx: float, ty: float, st: int) -> void:
+	a_tx[s] = clampf(tx, 0.5, land.W - 0.5)
+	a_ty[s] = clampf(ty, 0.5, land.H - 0.5)
+	a_state[s] = st
+
+
+# =====================================================================================
+# acting (every tick)
+# =====================================================================================
+func _can_stand(si: int, x: int, y: int) -> bool:
+	if not land.inside(x, y):
+		return false
+	var i = y * land.W + x
+	var w = land.water[i]
+	match p_hab[si]:
+		HB.WATER:
+			return w > 0
+		HB.AIR:
+			return true
+		HB.AMPHI:
+			return true
+	return w < 2
+
+
+## Per tick: only what needs every tick (movement, chases). Eating, drinking and the
+## body's budget are settled at each decision for the ticks since the last one.
+func _tick(s: int) -> void:
+	if a_timer[s] > 0:
+		a_timer[s] -= 1
+	var st = a_state[s]
+	if st == ST.GRAZE or st == ST.DRINK or st == ST.EAT or st == ST.REST or st == ST.IDLE:
+		return
+	var si = a_sp[s]
+	if st == ST.HUNT:
+		_chase(s)
+		return
+	if st == ST.STALK:
+		_stalk(s)
+		return
+	_move(s, p_sprint[si] if st == ST.FLEE else (p_travel[si] if st == ST.TRAVEL or st == ST.FOLLOW else p_cruise[si]))
+	if st == ST.TRAVEL and a_carc[s] >= 0 and a_carc[s] < carc.size():
+		var c = carc[a_carc[s]]
+		if c["meat"] > 0.0 and Vector2(c["x"] - a_x[s], c["y"] - a_y[s]).length() < 0.9:
+			a_state[s] = ST.EAT
+			a_timer[s] = 20
+			a_think[s] = mini(a_think[s], 1)
+
+
+func _upkeep(s: int, dt: float) -> void:
+	var si = a_sp[s]
+	match a_state[s]:
+		ST.GRAZE:
+			_eat_plants(s, dt)
+		ST.DRINK:
+			a_hydr[s] = minf(1.0, a_hydr[s] + 0.04 * dt)
+		ST.EAT:
+			_eat_carcass(s, dt)
+		ST.SWIM, ST.REST, ST.IDLE, ST.WANDER:
+			if p_hab[si] == HB.WATER or p_kind[si] == K.FISH:
+				_feed_in_water(s, dt)
+	_metabolism(s, dt)
+
+
+func _move(s: int, speed: float) -> bool:
+	var si = a_sp[s]
+	var x = a_x[s]
+	var y = a_y[s]
+	var dx = a_tx[s] - x
+	var dy = a_ty[s] - y
+	var d = sqrt(dx * dx + dy * dy)
+	if d < 0.05:
+		var st = a_state[s]
+		if st == ST.WANDER or st == ST.TRAVEL or st == ST.FOLLOW or st == ST.FLEE or st == ST.SOAR:
+			a_state[s] = ST.IDLE
+			a_think[s] = mini(a_think[s], 2)
+		return false
+	var ti = _tile(x, y)
+	var hab = p_hab[si]
+	var mult = a_gspeed[s]
+	if hab == HB.LAND:
+		var w = land.water[ti]
+		if w == 1:
+			mult *= 0.55
+		elif w == 2:
+			mult *= 0.35
+		if land.elev[ti] >= land.mountain_e and p_climber[si] == 0:
+			mult *= 0.45
+		elif land.cls[ti] == NatureLand.C_JUNGLE and p_mass[si] > 300.0:
+			mult *= 0.7
+	elif hab == HB.AMPHI and p_swim[si] > 0.0:
+		# faster swimming than walking
+		mult *= p_swim[si] if land.water[ti] > 0 else p_walk[si]
+	var step = minf(d, speed * mult)
+	var ux = dx / d
+	var uy = dy / d
+	for k in 5:
+		var ca: float = ANG_C[k]
+		var sa: float = ANG_S[k]
+		var vx = ux * ca - uy * sa
+		var vy = ux * sa + uy * ca
+		var nx = x + vx * step
+		var ny = y + vy * step
+		if _passable(s, si, x, y, nx, ny, vx, vy):
+			a_x[s] = clampf(nx, 0.01, land.W - 0.01)
+			a_y[s] = clampf(ny, 0.01, land.H - 0.01)
+			if absf(vx) > 0.3:
+				a_face[s] = 1 if vx < 0.0 else 0
+			return true
+	# blocked: decide again soon
+	a_think[s] = mini(a_think[s], 1)
+	return false
+
+
+func _passable(s: int, si: int, x: float, y: float, nx: float, ny: float, vx: float, vy: float) -> bool:
+	var ix = int(nx)
+	var iy = int(ny)
+	if not land.inside(ix, iy):
+		return false
+	var i = iy * land.W + ix
+	var w = land.water[i]
+	match p_hab[si]:
+		HB.WATER:
+			return w > 0
+		HB.AIR, HB.AMPHI:
+			return true
+	if w < 2:
+		return true
+	# deep water: only a short crossing (a river), never out into a lake
+	if _tile(x, y) == i:
+		return true
+	for k in [2.0, 3.0, 4.0]:
+		var px = int(nx + vx * k)
+		var py = int(ny + vy * k)
+		if land.inside(px, py) and land.water[py * land.W + px] < 2:
+			return true
+	return false
+
+
+func _eat_plants(s: int, dt: float) -> void:
+	var si = a_sp[s]
+	var i = _tile(a_x[s], a_y[s])
+	var k = p_kind[si]
+	var want = p_intake[si] * 3.0 / tpd * a_gsize[s] * dt
+	var got = 0.0
+	if k == K.GRAZER or k == K.MIXED or k == K.OMNIVORE:
+		var g = land.grass[i]
+		got = minf(g, want)
+		land.grass[i] = g - got
+		if got < want and p_mass[si] >= 150.0:
+			var tx = i % land.W
+			var ty = i / land.W
+			for dy in range(-1, 2):
+				for dx in range(-1, 2):
+					if got >= want or not land.inside(tx + dx, ty + dy):
+						continue
+					var j = (ty + dy) * land.W + tx + dx
+					var gj = land.grass[j]
+					var t = minf(gj, want - got)
+					land.grass[j] = gj - t
+					got += t
+	if (k == K.BROWSER or k == K.MIXED or k == K.OMNIVORE) and got < want * 0.5:
+		var t = land.tree[i]
+		var b = minf(t * 0.5, want - got)
+		got += b
+		# leaves regrow; elephants also break trees
+		land.tree[i] = maxf(0.0, t - b * (0.12 if keys[si] == "elephant" else 0.03))
+	if k == K.FILTER:
+		got = 1.0 if land.water[i] == 1 else 0.0
+	if k == K.INSECTIVORE:
+		got = want * clampf(land.moist[i] * 1.5, 0.0, 1.0) if p_intake[si] > 0.0 else 0.0
+		if p_intake[si] <= 0.0:
+			var c = clampi(int(a_y[s]) / CELL, 0, GH - 1) * GW + clampi(int(a_x[s]) / CELL, 0, GW - 1)
+			var share = clampf(5.0 / maxf(1.0, g_fr[c]), 0.0, 1.0)     # insects are shared
+			a_energy[s] = minf(1.0, a_energy[s] + share * p_cost[si] * 3.0 / tpd * dt * clampf(land.moist[i] * 1.6 + (0.5 if land.near_d[i] <= 1 else 0.0), 0.0, 1.0))
+			if a_energy[s] > 0.97:
+				a_think[s] = 0
+			return
+	if k == K.FILTER:
+		a_energy[s] = minf(1.0, a_energy[s] + (p_cost[si] * 3.0 / tpd * dt if got > 0.0 else 0.0))
+		if got <= 0.0 or a_energy[s] > 0.97:
+			a_think[s] = 0
+		return
+	elif p_intake[si] > 0.0:
+		var f = got / (p_intake[si] * a_gsize[s])
+		if k == K.OMNIVORE:
+			# fruit, roots and insects are shared with everything else foraging here
+			var c = clampi(int(a_y[s]) / CELL, 0, GH - 1) * GW + clampi(int(a_x[s]) / CELL, 0, GW - 1)
+			f *= clampf(4.0 / maxf(1.0, g_fr[c]), 0.0, 1.0) * (0.35 if p_mass[si] < 15.0 else 0.75)
+		a_energy[s] = minf(1.0, a_energy[s] + f * p_cost[si])
+		# green forage carries water
+		a_hydr[s] = minf(1.0, a_hydr[s] + f * p_thirst[si] * 0.5 * land.moist[i])
+	if got < want * 0.2 or a_energy[s] > 0.97:
+		a_think[s] = 0
+
+
+func _feed_in_water(s: int, dt: float) -> void:
+	var si = a_sp[s]
+	var i = _tile(a_x[s], a_y[s])
+	if land.water[i] == 0:
+		return
+	if p_kind[si] != K.FISH and keys[si] != "catfish":
+		return
+	if p_hab[si] != HB.WATER:
+		# turtles graze water plants: no competition with the fish
+		a_energy[s] = minf(1.0, a_energy[s] + p_cost[si] * 1.8 / tpd * dt)
+		return
+	# aquatic food per tile is shared: crowding in the local water lowers each share
+	var cx = clampi(int(a_x[s]) / CELL, 0, GW - 1)
+	var cy = clampi(int(a_y[s]) / CELL, 0, GH - 1)
+	var crowd = 0
+	var wet = 0
+	for yy in range(maxi(0, cy - 1), mini(GH, cy + 2)):
+		for xx in range(maxi(0, cx - 1), mini(GW, cx + 2)):
+			crowd += g_aq[yy * GW + xx]
+			wet += land.wet_in_cell(xx, yy, CELL)
+	var share = clampf(float(wet) * AQ_PER_TILE / maxf(1.0, crowd), 0.0, 1.0)
+	var rate = (1.0 if keys[si] != "catfish" else 0.8) * share
+	a_energy[s] = minf(1.0, a_energy[s] + p_cost[si] * 1.8 / tpd * rate * dt)
+
+
+func _eat_carcass(s: int, dt: float) -> void:
+	var ci = a_carc[s]
+	if ci < 0 or ci >= carc.size():
+		a_state[s] = ST.IDLE
+		return
+	var c = carc[ci]
+	if c["meat"] <= 0.0:
+		a_state[s] = ST.IDLE
+		a_think[s] = 0
+		return
+	var si = a_sp[s]
+	var m = p_mass[si] * a_gsize[s]
+	var meal = p_mealk[si] * pow(m, 0.75)    # meat that fills an empty stomach
+	var bite = maxf(0.05, meal * 0.1) * dt
+	var take = minf(bite, float(c["meat"]))
+	c["meat"] = float(c["meat"]) - take
+	a_energy[s] = minf(1.0, a_energy[s] + take / maxf(0.05, meal))
+	if a_energy[s] > 0.97:
+		a_state[s] = ST.REST
+		a_think[s] = p_think[si] * 3
+
+
+func _stalk(s: int) -> void:
+	var si = a_sp[s]
+	var ts = slot_of.get(a_tgt[s], -1)
+	if ts < 0 or a_timer[s] <= 0:
+		a_state[s] = ST.REST
+		a_think[s] = p_think[si] * 2
+		return
+	var d = Vector2(a_x[ts] - a_x[s], a_y[ts] - a_y[s]).length()
+	if d <= 3.5:
+		_stat(si, "rush")
+		a_state[s] = ST.HUNT
+		a_rush[s] = 1 if rng.randf() < _hunt_odds(s, ts) else 0
+		a_timer[s] = 40 if a_rush[s] == 1 else 14
+		a_think[ts] = mini(a_think[ts], 2)          # the prey sees the rush
+		return
+	a_tx[s] = a_x[ts]
+	a_ty[s] = a_y[ts]
+	_move(s, p_travel[si] * 1.05)
+
+
+func _chase(s: int) -> void:
+	var si = a_sp[s]
+	var ts = slot_of.get(a_tgt[s], -1)
+	if ts < 0 or a_timer[s] <= 0:
+		a_state[s] = ST.REST
+		a_think[s] = p_think[si] * (1 if p_ambush[si] == 1 else 4)   # rest after a failed chase
+		return
+	var d = Vector2(a_x[ts] - a_x[s], a_y[ts] - a_y[s]).length()
+	if p_ambush[si] == 1:
+		# waits where it is; strikes when the prey comes within reach
+		if d <= 1.6:
+			a_x[s] = lerpf(a_x[s], a_x[ts], 0.7)
+			a_y[s] = lerpf(a_y[s], a_y[ts], 0.7)
+			_attack(s, ts)
+		elif d > p_sense[si] * 1.5:
+			a_timer[s] = 0
+		return
+	a_tx[s] = a_x[ts]
+	a_ty[s] = a_y[ts]
+	if d <= 0.9:
+		_attack(s, ts)
+		return
+	# the outcome was decided by the odds at the start of the rush (speed, size, pack,
+	# the prey's age and health); the run itself shows it: a successful rush closes in,
+	# a failed one falls behind and is given up
+	var speed = p_sprint[si] * 0.9
+	if a_rush[s] == 1:
+		speed = maxf(p_sprint[si] * 1.2, p_sprint[a_sp[ts]] * a_gspeed[ts] * 1.35)
+	_move(s, speed)
+	if not _reachable_prey(s, ts) and a_rush[s] == 0:
+		a_timer[s] = mini(a_timer[s], 3)
+
+
+## Chance that a rush on this prey ends in a kill.
+func _hunt_odds(s: int, ts: int) -> float:
+	var si = a_sp[s]
+	var oi = a_sp[ts]
+	var power = p_mass[si] * a_gsize[s] * (0.3 if _is_juvenile(s) else 1.0)
+	for o in _near(a_x[s], a_y[s], 4.0):
+		if o != s and (a_state[o] == ST.HUNT or a_state[o] == ST.STALK) and a_tgt[o] == a_tgt[s]:
+			power += p_mass[a_sp[o]] * a_gsize[o]
+	var juv = _is_juvenile(ts)
+	var pm = p_mass[oi] * a_gsize[ts] * (0.3 if juv else 1.0)
+	var spd = clampf((p_sprint[si] * a_gspeed[s]) / maxf(0.01, p_sprint[oi] * a_gspeed[ts] * (0.6 if juv else 1.0)), 0.35, 1.6)
+	if p_hab[oi] == HB.WATER or keys[si] == "croc":
+		spd = 1.0                                   # strikes from cover / in water
+	if keys[si] == "heron" and land.water[_tile(a_x[ts], a_y[ts])] == 2:
+		spd = 0.5                                   # out of easy reach in deep water
+	var p = 0.42 * spd * sqrt(clampf(power / maxf(0.1, pm), 0.05, 4.0))
+	if _vulnerable(ts):
+		p *= 1.6
+	if not juv:
+		p *= 1.0 - 0.6 * p_def[oi]
+	return clampf(p, 0.03, 0.85)
+
+
+func _water_hunter(si: int) -> bool:
+	return p_whunt[si] == 1
+
+
+func _endurance(si: int) -> bool:
+	return keys[si] == "hyena" or keys[si] == "wilddog"
+
+
+func _attack(s: int, ts: int) -> void:
+	var si = a_sp[s]
+	var oi = a_sp[ts]
+	_stat(si, "attack")
+	# hunters nearby on the same target add their weight
+	var power = p_mass[si] * a_gsize[s]
+	for o in _near(a_x[s], a_y[s], 2.0):
+		if o != s and a_state[o] == ST.HUNT and a_tgt[o] == a_tgt[s]:
+			power += p_mass[a_sp[o]] * a_gsize[o]
+	if a_rush[s] == 1 or (p_ambush[si] == 1 and rng.randf() < _hunt_odds(s, ts)):
+		var cid = a_id[ts]
+		_stat(si, "kill")
+		_die(ts, C.PREDATION, a_id[s])
+		a_state[s] = ST.EAT
+		a_carc[s] = carc.size() - 1 if carc.size() > 0 and int(carc[carc.size() - 1]["id"]) == cid else -1
+		a_timer[s] = 30
+		for o in _near(a_x[s], a_y[s], 4.0):
+			if o != s and a_state[o] == ST.HUNT and a_tgt[o] == cid:
+				a_state[o] = ST.EAT
+				a_carc[o] = a_carc[s]
+	else:
+		# the prey fights back or breaks free
+		if p_def[oi] > 0.3 and rng.randf() < p_def[oi] * 0.25 and not _is_juvenile(ts):
+			a_health[s] -= 0.25 * p_def[oi]
+			_commit("injured", "%s was injured by %s" % [name_of(a_id[s]), name_of(a_id[ts])], [a_id[s], a_id[ts]], false)
+			if a_health[s] <= 0.0:
+				_die(s, C.INJURY, a_id[ts])
+				return
+		_flee_from(ts, Vector2(a_x[s], a_y[s]), 8)
+		a_timer[s] = 0
+
+
+# =====================================================================================
+# body
+# =====================================================================================
+func _metabolism(s: int, dt: float) -> void:
+	var si = a_sp[s]
+	var c = p_cost[si] / tpd * a_cf[s] * dt
+	if a_preg[s] >= 0.0:
+		c *= 1.3
+	if a_state[s] == ST.FLEE or (a_state[s] == ST.HUNT and p_ambush[si] == 0):
+		c *= 2.0
+	var i = _tile(a_x[s], a_y[s])
+	# nursing young are fed by their mother
+	if _nursing(s):
+		var ms = slot_of.get(a_mother[s], -1)
+		if ms >= 0 and a_energy[ms] > 0.25:
+			a_energy[s] = minf(1.0, a_energy[s] + c * 1.5)
+			a_hydr[s] = minf(1.0, a_hydr[s] + p_thirst[si] / tpd * 1.2 * dt)
+			a_energy[ms] -= c * 0.6
+	a_energy[s] -= c
+	if p_thirst[si] > 0.0:
+		var heat = clampf((land.temp[i] - 12.0) / 18.0, 0.4, 1.4)
+		a_hydr[s] -= p_thirst[si] / tpd * heat * a_gdry[s] * dt
+	if p_hab[si] == HB.WATER and land.water[i] == 0:
+		a_health[s] -= 0.5 / tpd * dt
+		if a_health[s] <= 0.0:
+			_die(s, C.STRANDED, 0)
+			return
+	if p_kind[si] == K.INSECTIVORE and land.water[i] == 0 and land.moist[i] < 0.2:
+		a_health[s] -= 0.25 / tpd * dt
+	if land.fires.has(i) and p_hab[si] != HB.AIR and land.water[i] == 0:
+		a_health[s] -= 0.12 * dt
+		if a_health[s] <= 0.0:
+			_die(s, C.FIRE, 0)
+			return
+	if a_energy[s] <= 0.0:
+		a_energy[s] = 0.0
+		a_health[s] -= 0.2 / tpd * dt
+		if a_health[s] <= 0.0:
+			var orphan = p_wean[si] > 0.0 and _is_juvenile(s) and a_mother[s] > 0 and not slot_of.has(a_mother[s]) and a_age[s] < p_mature[si] * 0.5
+			_die(s, C.ORPHANED if orphan else C.STARVATION, 0)
+			return
+	if a_hydr[s] <= 0.0:
+		a_hydr[s] = 0.0
+		a_health[s] -= 0.35 / tpd * dt
+		if a_health[s] <= 0.0:
+			_die(s, C.THIRST, 0)
+			return
+	if a_energy[s] > 0.4 and a_hydr[s] > 0.3 and a_health[s] < 1.0:
+		a_health[s] = minf(1.0, a_health[s] + 0.08 / tpd * dt)
+
+
+func _die(s: int, cause: int, killer: int) -> void:
+	if a_alive[s] == 0:
+		return
+	var id = a_id[s]
+	var si = a_sp[s]
+	final_state[id] = {"x": a_x[s], "y": a_y[s], "energy": a_energy[s], "hydr": a_hydr[s], "health": maxf(0.0, a_health[s]),
+		"age": a_age[s], "state": a_state[s], "group": a_group[s], "preg": a_preg[s]}
+	a_alive[s] = 0
+	slot_of.erase(id)
+	dead_slots.append(s)
+	r_death[id] = day_f()
+	r_cause[id] = cause
+	r_killer[id] = killer
+	deaths_total += 1
+	deaths_by[cause] += 1
+	_stat(si, "died_" + CAUSE_WORD[cause].get_slice(" ", 0))
+	season_deaths[si] += 1
+	season_cause[cause] += 1
+	pop[si] -= 1
+	var m = p_mass[si] * a_gsize[s] * (0.3 if _is_juvenile(s) else 1.0)
+	if m >= 2.0 or cause == C.PREDATION:
+		carc.append({"id": id, "sp": si, "x": a_x[s], "y": a_y[s], "meat": m * 0.6, "mass": m, "day": day_f()})
+	var where = land.region_name(_tile(a_x[s], a_y[s]))
+	var txt: String
+	if cause == C.PREDATION:
+		txt = "%s was killed by %s in %s" % [name_of(id), name_of(killer), where]
+	elif cause == C.INJURY:
+		txt = "%s died of injuries from %s" % [name_of(id), name_of(killer)]
+	else:
+		txt = "%s died: %s, aged %s" % [name_of(id), CAUSE_WORD[cause], age_text(a_age[s])]
+	var ids = [id] if killer == 0 else [id, killer]
+	_commit("death", txt, ids, _notable_death(si), {"cause": cause, "sp": si})
+	if pop[si] == 0 and extinct[si] == 0:
+		extinct[si] = 1
+		_commit("extinct", "The last %s died. The species is gone from this world." % sdata[si]["name"].to_lower(), [id], true)
+	if g_leader.get(a_group[s], 0) == id:
+		g_leader.erase(a_group[s])
+		# the group re-elects lazily when a member next decides
+
+
+func _notable_death(si: int) -> bool:
+	return p_mass[si] >= 150.0 and keys[si] not in ["zebra", "wildebeest", "buffalo"] or pop[si] <= 3
+
+
+# =====================================================================================
+# daily: ageing, births, carcass decay, population records
+# =====================================================================================
+func _daily() -> void:
+	var d = day_f()
+	for s in n:
+		if a_alive[s] == 0:
+			continue
+		var si = a_sp[s]
+		a_age[s] += 1.0
+		# ageing: Gompertz hazard, half the cohort gone by the species' lifespan
+		var L = p_life[si]
+		var b = 6.0 / L
+		var h = b * 0.693 / (exp(6.0) - 1.0) * exp(b * a_age[s])
+		if rng_life.randf() < h:
+			# the same hazard takes the young too (rarely); that is illness, not old age
+			_die(s, C.OLD_AGE if a_age[s] >= L * 0.5 else C.DISEASE, 0)
+			continue
+		if a_preg[s] >= 0.0:
+			a_preg[s] -= 1.0
+			if a_preg[s] <= 0.0:
+				_give_birth(s)
+		# territorial animals settle where they are when they mature
+		if p_terr[si] > 0.0 and absf(a_age[s] - p_mature[si]) < 0.5:
+			a_hx[s] = a_x[s]
+			a_hy[s] = a_y[s]
+	# carcasses rot (meat goes to decomposers)
+	var keep: Array = []
+	var remap := {}
+	for ci in carc.size():
+		var c = carc[ci]
+		c["meat"] = float(c["meat"]) - float(c["mass"]) * 0.06
+		if c["meat"] > 0.0 and d - float(c["day"]) < 14.0:
+			remap[ci] = keep.size()
+			keep.append(c)
+	if keep.size() != carc.size():
+		carc = keep
+		for s in n:
+			if a_alive[s] == 1 and a_carc[s] >= 0:
+				a_carc[s] = remap.get(a_carc[s], -1)
+	var day_i = int(d)
+	if day_i % 5 == 0:
+		_count_pop()
+		_sample_pop()
+	if day_i % (cfg.days_per_year / 4) == 0 and day_i > 0:
+		_season_summary()
+
+
+func _give_birth(s: int) -> void:
+	var si = a_sp[s]
+	a_preg[s] = -1.0
+	if a_energy[s] < 0.15:
+		_commit("miscarry", "%s lost a pregnancy (starving)" % name_of(a_id[s]), [a_id[s]], false)
+		return
+	var alive_n = slot_of.size()
+	if alive_n >= cfg.max_animals:
+		if not cap_reached:
+			cap_reached = true
+			_commit("cap", "Population limit (%d animals) reached: births are paused until numbers fall" % cfg.max_animals, [], true)
+		return
+	cap_reached = false
+	var litter = rng_life.randi_range(p_lmin[si], p_lmax[si])
+	litter = maxi(1, int(round(litter * clampf(a_energy[s] + 0.2, 0.4, 1.0))))
+	var mid = a_id[s]
+	var fid = a_mate[s]
+	var fg = Vector3(1, 1, 1)
+	if fid > 0 and fid * 3 + 2 < r_genes.size():
+		fg = Vector3(r_genes[fid * 3], r_genes[fid * 3 + 1], r_genes[fid * 3 + 2])
+	var mg = Vector3(a_gsize[s], a_gspeed[s], a_gdry[s])
+	var gen = maxi(r_gen[mid], r_gen[fid] if fid > 0 else 0) + 1
+	var born = []
+	for k in litter:
+		var g = (mg + fg) * 0.5 + Vector3(rng_life.randfn(0, 0.025), rng_life.randfn(0, 0.025), rng_life.randfn(0, 0.025))
+		g = g.clamp(Vector3(0.6, 0.6, 0.6), Vector3(1.5, 1.5, 1.5))
+		var id = _spawn(si, a_x[s] + rng_life.randf_range(-0.4, 0.4), a_y[s] + rng_life.randf_range(-0.4, 0.4), rng_life.randi() % 2, 0.0, mid, fid, gen, a_group[s], g)
+		var cs = slot_of[id]
+		a_energy[cs] = 0.75
+		a_hx[cs] = a_hx[s]
+		a_hy[cs] = a_hy[s]
+		born.append(id)
+		births_total += 1
+		season_births[si] += 1
+		pop[si] += 1
+		if pop[si] > pop_peak[si]:
+			pop_peak[si] = pop[si]
+	a_lastb[s] = day_f()
+	a_energy[s] -= 0.1
+	if not kids.has(mid):
+		kids[mid] = []
+	kids[mid].append_array(born)
+	if fid > 0:
+		if not kids.has(fid):
+			kids[fid] = []
+		kids[fid].append_array(born)
+	var names = ", ".join(born.map(func(b): return "#%d" % b))
+	var txt = "%s gave birth to %s (%s) in %s" % [name_of(mid), "%d young" % born.size() if born.size() > 1 else "one young", names, land.region_name(_tile(a_x[s], a_y[s]))]
+	_commit("birth", txt, [mid, fid] + born if fid > 0 else [mid] + born, false, {"sp": si, "n": born.size()})
+	if extinct[si] == 1:
+		extinct[si] = 0
+
+
+func _count_pop() -> void:
+	pop.fill(0)
+	for s in n:
+		if a_alive[s] == 1:
+			pop[a_sp[s]] += 1
+
+
+func _sample_pop() -> void:
+	pop_samples.append({"day": int(day_f()), "counts": pop.duplicate()})
+	if pop_samples.size() > 2000:
+		pop_samples.remove_at(0)
+
+
+func _season_summary() -> void:
+	var nb = 0
+	var nd = 0
+	for si in S:
+		nb += season_births[si]
+		nd += season_deaths[si]
+	var causes = []
+	for c in range(1, C.size()):
+		if season_cause[c] > 0:
+			causes.append("%d %s" % [season_cause[c], CAUSE_WORD[c] if c != C.STRANDED else "stranded"])
+	var top = []
+	var order = range(S)
+	order.sort_custom(func(a, b): return season_births[a] > season_births[b])
+	for k in mini(3, S):
+		if season_births[order[k]] > 0:
+			top.append("%d %s" % [season_births[order[k]], sdata[order[k]]["name"].to_lower()])
+	var prev = (land.season_index() + 3) % 4
+	var txt = "%s, year %d: %d born%s; %d died%s" % [NatureLand.SEASONS[prev], land.year() if land.season_index() != 0 else land.year() - 1, nb,
+		(" (" + ", ".join(top) + ")") if top else "", nd, (" (" + ", ".join(causes) + ")") if causes else ""]
+	_commit("season", txt, [], true)
+	season_births.fill(0)
+	season_deaths.fill(0)
+	season_cause.fill(0)
+
+
+# =====================================================================================
+# events and names
+# =====================================================================================
+func name_of(id: int) -> String:
+	if id <= 0 or id >= r_sp.size():
+		return "unknown"
+	return "%s #%d" % [sdata[r_sp[id]]["name"], id]
+
+
+func age_text(days: float) -> String:
+	var y = int(days) / cfg.days_per_year
+	var d = int(days) % cfg.days_per_year
+	if y == 0:
+		return "%d days" % d
+	return "%dy %dd" % [y, d]
+
+
+func _stat(si: int, what: String) -> void:
+	var k = keys[si] + ":" + what
+	stat[k] = int(stat.get(k, 0)) + 1
+
+
+func _commit(kind: String, text: String, ids: Array, significant: bool, extra: Dictionary = {}) -> void:
+	var e = {"t": day_f(), "kind": kind, "text": text, "ids": ids, "significant": significant}
+	for k in extra:
+		e[k] = extra[k]
+	events.append(e)
+	for id in ids:
+		if id <= 0:
+			continue
+		if not hist.has(id):
+			hist[id] = []
+		var h: Array = hist[id]
+		h.append(e)
+		if h.size() > HIST_CAP:
+			# keep the birth record, drop the oldest routine entry
+			h.remove_at(1 if h.size() > 1 else 0)
+
+
+func drain_events() -> Array:
+	var e = events
+	events = []
+	return e
+
+
+func alive_count() -> int:
+	return slot_of.size()
+
+
+## Digest of the whole simulation state (determinism checks).
+func digest() -> String:
+	var ctx = HashingContext.new()
+	ctx.start(HashingContext.HASH_SHA256)
+	ctx.update(land.digest().to_utf8_buffer())
+	ctx.update(a_id.to_byte_array())
+	ctx.update(a_alive)
+	ctx.update(a_x.to_byte_array())
+	ctx.update(a_y.to_byte_array())
+	ctx.update(a_energy.to_byte_array())
+	ctx.update(a_state.to_byte_array())
+	ctx.update(r_cause)
+	ctx.update(var_to_bytes([tick, next_id, births_total, deaths_total, carc.size()]))
+	return ctx.finish().hex_encode().substr(0, 16)

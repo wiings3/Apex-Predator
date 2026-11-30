@@ -4,8 +4,10 @@ extends Control
 ## the simulation: camera, selection, follow, overlays and event filters change only
 ## what is drawn. Time controls only decide how many fixed 60 Hz ticks run per frame.
 ##
-## Launch: main menu "Observe World", or `godot --path . -- --observer [--seed=N]`,
-## or `-- --fixture` for the SYNTHETIC 256x256 drought / stress fixture.
+## Launch: main menu "Observe World", or `godot --path . -- --observer [--seed=N]`.
+## The default world is the Natural History simulation (NatureWorld); `-- --river`
+## observes the original river ecosystem, `-- --fixture` the SYNTHETIC 256x256
+## drought / stress fixture.
 
 const RUN_WORLD := "res://scenes/world/run_world.tscn"
 const MAIN := "res://scenes/main.tscn"
@@ -50,6 +52,14 @@ var species_i: int = 0
 var frame_ms: Array = []           # benchmark samples
 var _initial_zoom: bool = false
 var offline: bool = false           # recordings / tests: run every requested tick, no wall-clock budget
+var river_mode: bool = false        # observe the original river ecosystem instead
+var _nature_pending: int = 0        # frames left before generating (lets the loading text draw)
+var stats_panel: PanelContainer = null
+var pop_graph: PopGraph = null
+var stats_text: RichTextLabel = null
+var place_label: Label = null
+var _hover_tile := Vector2i(-1, -1)
+var _stats_acc: float = 0.0
 
 
 func _enter_tree() -> void:
@@ -75,17 +85,27 @@ func _ready() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg == "--fixture":
 			fixture_mode = true
+		elif arg == "--river":
+			river_mode = true
 		elif arg.begins_with("--seed="):
 			seed_text = WorldSeed.parse(arg.substr(7))
 	if has_meta("fixture"):
 		fixture_mode = bool(get_meta("fixture"))
 	if has_meta("seed"):
 		seed_text = String(get_meta("seed"))
+	if has_meta("river"):
+		river_mode = bool(get_meta("river"))
 	_apply_ui_scale()
 	get_viewport().size_changed.connect(_apply_ui_scale)
 	_wire()
 	if fixture_mode:
 		_start_world(SyntheticWorld.new(seed_text if seed_text != "" else "8472"))
+	elif not river_mode:
+		if seed_text == "":
+			seed_text = WorldSeed.random_seed()
+		_nature_pending = 2
+		%Loading.visible = true
+		%Loading.text = "GENERATING WORLD  SEED %s" % seed_text
 	else:
 		if seed_text == "":
 			seed_text = WorldSeed.random_seed()
@@ -110,6 +130,23 @@ func _wire() -> void:
 	%WildlifeBtn.pressed.connect(toggle_wildlife)
 	%MapView.gui_input.connect(_on_map_input)
 	%MapView.resized.connect(func(): if map: _sync_view_size())
+	%InspBody.meta_clicked.connect(_on_link)
+	# world switch lives in the pause menu (both worlds stay available)
+	var sw = Button.new()
+	sw.name = "WorldSwitchBtn"
+	sw.flat = true
+	sw.focus_mode = Control.FOCUS_NONE
+	sw.text = "OBSERVE NATURAL HISTORY WORLD" if (river_mode or fixture_mode) else "OBSERVE RIVER WORLD"
+	sw.pressed.connect(_switch_world)
+	%ResumeBtn.get_parent().add_child(sw)
+	%ResumeBtn.get_parent().move_child(sw, %ResumeBtn.get_index() + 1)
+	place_label = Label.new()
+	place_label.name = "PlaceLabel"
+	place_label.clip_text = true
+	place_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var spacer = $Root/TopBar/TopRow/Spacer
+	spacer.add_sibling(place_label)
+	spacer.visible = false
 
 
 ## UI scale is separate from map zoom: 2x at 720p, 3x at 1080p (14 / 21 px caps).
@@ -119,6 +156,16 @@ func _apply_ui_scale() -> void:
 	theme = ObserverTheme.make(cat, ui_scale)
 	%Inspector.custom_minimum_size = Vector2(190 * ui_scale, 0)
 	%Chooser.custom_minimum_size = Vector2(0, 0)
+
+
+func _switch_world() -> void:
+	var o = load("res://scenes/observer/observer.tscn").instantiate()
+	o.set_meta("river", not (river_mode or fixture_mode))
+	o.set_meta("fixture", false)
+	var tree = get_tree()
+	tree.root.add_child(o)
+	tree.current_scene = o
+	queue_free()
 
 
 func _start_world(w: ObsWorld) -> void:
@@ -143,6 +190,100 @@ func _start_world(w: ObsWorld) -> void:
 	_build_view_buttons()
 	_refresh_feed()
 	_refresh_speed_buttons()
+	_build_stats_panel()
+
+
+## Population panel: real counts sampled by the simulation every few days.
+func _build_stats_panel() -> void:
+	var btn = Button.new()
+	btn.name = "StatsBtn"
+	btn.flat = true
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.text = "[POPULATIONS]"
+	btn.pressed.connect(toggle_stats)
+	btn.visible = world is NatureWorld
+	%WildlifeBtn.add_sibling(btn)
+	stats_panel = PanelContainer.new()
+	stats_panel.name = "StatsPanel"
+	stats_panel.visible = false
+	stats_panel.custom_minimum_size = Vector2(170 * ui_scale, 0)
+	var box = VBoxContainer.new()
+	stats_panel.add_child(box)
+	var t = Label.new()
+	t.text = "POPULATIONS"
+	box.add_child(t)
+	pop_graph = PopGraph.new()
+	pop_graph.cat = cat
+	pop_graph.custom_minimum_size = Vector2(160 * ui_scale, 70 * ui_scale)
+	box.add_child(pop_graph)
+	stats_text = RichTextLabel.new()
+	stats_text.bbcode_enabled = true
+	stats_text.fit_content = true
+	stats_text.scroll_active = false
+	stats_text.meta_clicked.connect(func(m): _focus_species(String(m)))
+	var sc = ScrollContainer.new()
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	stats_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc.add_child(stats_text)
+	box.add_child(sc)
+	%Inspector.add_sibling(stats_panel)
+
+
+func toggle_stats() -> void:
+	if stats_panel == null or not (world is NatureWorld):
+		return
+	stats_panel.visible = not stats_panel.visible
+	# the population panel and the inspector share the side column
+	if stats_panel.visible:
+		%Inspector.visible = false
+	elif selected_id != 0 or selected_tile.x >= 0:
+		%Inspector.visible = true
+		_refresh_inspector()
+	_refresh_stats()
+
+
+func _focus_species(key: String) -> void:
+	var keys = world.species_keys()
+	var i = keys.find(key)
+	if i >= 0:
+		species_i = i
+		map.overlay_species = key
+		if map.overlay == "population":
+			map.set_overlay("population")
+		_refresh_view_row()
+		_refresh_stats()
+
+
+func _refresh_stats() -> void:
+	if stats_panel == null or not stats_panel.visible or not (world is NatureWorld):
+		return
+	var sim: NatureSim = world.sim
+	var focus = sim.keys.find(map.overlay_species)
+	pop_graph.samples = world.population_history()
+	pop_graph.focus = focus
+	pop_graph.kinds = sim.p_kind
+	pop_graph.queue_redraw()
+	var muted = _hex("rock")
+	var lines = ["[color=#%s]%s  %d animals  %d born, %d died[/color]" % [muted, world.time_text().to_lower(), sim.alive_count(), sim.births_total, sim.deaths_total]]
+	for si in sim.S:
+		var k = sim.keys[si]
+		var c = sim.pop[si]
+		var col = _hex("light") if si == focus else (_hex("alert") if c == 0 else _hex(PopGraph.kind_color(sim.p_kind[si])))
+		var note = "  gone" if c == 0 else ""
+		lines.append("[url=%s][color=#%s]%-14s[/color][/url] %4d  [color=#%s]peak %d%s[/color]" % [k, col, sim.sdata[si]["name"], c, muted, sim.pop_peak[si], note])
+	stats_text.text = "\n".join(lines)
+
+
+func _on_link(meta) -> void:
+	var id = int(String(meta))
+	if id <= 0:
+		return
+	select_entity(id)
+	var i = world.e_id.find(id)
+	if i >= 0:
+		map.cam = Vector2(world.e_tx[i] + 0.5, world.e_ty[i] + 0.5)
+		map.clamp_cam()
 
 
 func _sync_view_size() -> void:
@@ -154,6 +295,11 @@ func _sync_view_size() -> void:
 func _process(dt: float) -> void:
 	var t0 = Time.get_ticks_usec()
 	if world == null:
+		if _nature_pending > 0:
+			_nature_pending -= 1
+			if _nature_pending == 0:
+				_start_world(NatureWorld.new(seed_text))
+			return
 		if init:
 			var st = ObserverBoot.step(init, 30.0)
 			if st == WorldInit.WARMUP and init.world:
@@ -188,6 +334,10 @@ func _process(dt: float) -> void:
 		_insp_acc = 0.0
 		_refresh_inspector()
 	_refresh_top()
+	_stats_acc += dt
+	if _stats_acc >= 1.0:
+		_stats_acc = 0.0
+		_refresh_stats()
 	frame_ms.append((Time.get_ticks_usec() - t0) / 1000.0)
 	if frame_ms.size() > 600:
 		frame_ms.pop_front()
@@ -355,6 +505,8 @@ func _on_map_input(ev: InputEvent) -> void:
 		map.cam = _cam_from - (ev.position - _drag_from) * float(map.agg_k) / float(map.cell_px())
 		map.clamp_cam()
 		%MapView.accept_event()
+	elif ev is InputEventMouseMotion:
+		_hover(map.view_to_tile(ev.position))
 
 
 ## Selection through world-to-grid conversion. One occupant selects it, several open
@@ -372,6 +524,14 @@ func click_at(view_pos: Vector2, global_pos: Vector2 = Vector2.ZERO) -> void:
 		select_tile(t)
 
 
+## Place names under the pointer (regions, rivers, lakes are named by the world).
+func _hover(t: Vector2i) -> void:
+	if t == _hover_tile or place_label == null:
+		return
+	_hover_tile = t
+	place_label.text = ("  " + world.place_name(t.x, t.y)) if world is NatureWorld else ""
+
+
 func select_entity(id: int) -> void:
 	if id != selected_id:
 		following = false
@@ -380,6 +540,8 @@ func select_entity(id: int) -> void:
 	notice = ""
 	%Chooser.visible = false
 	%Inspector.visible = true
+	if stats_panel:
+		stats_panel.visible = false
 	_refresh_inspector()
 
 
@@ -389,6 +551,8 @@ func select_tile(t: Vector2i) -> void:
 	selected_tile = t
 	notice = ""
 	%Inspector.visible = true
+	if stats_panel:
+		stats_panel.visible = false
 	_refresh_inspector()
 
 
@@ -473,6 +637,8 @@ func _unhandled_input(ev: InputEvent) -> void:
 			_refresh_feed()
 		KEY_L:
 			toggle_wildlife()
+		KEY_P:
+			toggle_stats()
 		KEY_T:
 			if world is LiveWorld:
 				world.show_tracks = not world.show_tracks
@@ -618,9 +784,9 @@ func _refresh_inspector() -> void:
 			if info.get("stage", "") != "":
 				sub.append(String(info["stage"]).to_upper())
 			if status == "dead":
-				sub.append("DECEASED %s" % _clock(info.get("end_t", 0.0)))
+				sub.append("DECEASED %s" % world.format_time(info.get("end_t", 0.0)))
 			elif status == "departed":
-				sub.append("LEFT THE AREA %s" % _clock(info.get("end_t", 0.0)))
+				sub.append("LEFT THE AREA %s" % world.format_time(info.get("end_t", 0.0)))
 			elif status == "synthetic":
 				sub.append("SYNTHETIC")
 			if sub:
@@ -629,7 +795,9 @@ func _refresh_inspector() -> void:
 				body += "[color=#%s]%s[/color]\n" % [_hex("alert"), info["end_text"]]
 			for r in info.get("rows", []):
 				body += "[color=#%s]%s[/color]  %s\n" % [_hex("rock"), r[0], r[1]]
-			if status in ["dead", "departed"]:
+			if world is NatureWorld:
+				body += "[color=#%s]FAMILY[/color]\n%s\n" % [_hex("light"), world.lineage_text(selected_id, _hex("rock"), _hex("light"))]
+			elif status in ["dead", "departed"]:
 				body += "[color=#%s]Descendants[/color]  none recorded\n" % _hex("rock")
 			if notice != "":
 				body += "[color=#%s]%s[/color]\n" % [_hex("alert"), notice]
@@ -676,14 +844,14 @@ func _history_text(h: Array) -> String:
 		var n = 1
 		while i - n >= 0 and life[i - n]["text"] == e["text"]:
 			n += 1
-		var col = _hex("alert") if e["kind"] in ["kill", "injured", "territory_lost"] else _hex("light")
-		out.append("[color=#%s]%s[/color]  [color=#%s]%s%s[/color]" % [_hex("rock"), _clock(e["t"]), col, e["text"], "  x%d" % n if n > 1 else ""])
+		var col = _hex("alert") if e["kind"] in ["kill", "injured", "territory_lost", "death", "extinct"] else _hex("light")
+		out.append("[color=#%s]%s[/color]  [color=#%s]%s%s[/color]" % [_hex("rock"), world.format_time(e["t"]), col, e["text"], "  x%d" % n if n > 1 else ""])
 		i -= n
 	if not counts.is_empty():
 		var parts = []
 		for k in counts:
 			parts.append("%s %d" % [k, counts[k]])
-		out.append("[color=#%s]Routine since %s:[/color] %s" % [_hex("rock"), _clock(h[0]["t"]), ", ".join(parts)])
+		out.append("[color=#%s]Routine since %s:[/color] %s" % [_hex("rock"), world.format_time(h[0]["t"]), ", ".join(parts)])
 	return "\n".join(out)
 
 
@@ -719,7 +887,7 @@ func _refresh_feed() -> void:
 	var lines = []
 	for i in range(maxi(0, feed.size() - n), feed.size()):
 		var e = feed[i]
-		lines.append("[color=#%s]%s[/color]  %s" % [_hex("rock"), _clock(e["t"]), e["text"]])
+		lines.append("[color=#%s]%s[/color]  %s" % [_hex("rock"), world.format_time(e["t"]), e["text"]])
 	if lines.is_empty():
 		lines.append("[color=#%s]No significant events yet.[/color]" % _hex("rock"))
 	%Feed.text = "\n".join(lines)
