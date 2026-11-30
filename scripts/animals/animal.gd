@@ -421,7 +421,8 @@ func pose_frame() -> int:
 func update_visual() -> void:
 	if sprite == null:
 		return
-	sprite.rotation = facing
+	# visual only: 16 headings keep 1-bit silhouettes crisp (no shimmer while turning)
+	sprite.rotation = snappedf(facing, TAU / 16.0)
 	sprite.position = Vector2.ZERO
 	if sprite.hframes > 1:
 		sprite.frame = pose_frame()

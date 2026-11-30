@@ -55,7 +55,7 @@ func setup(p_eco, dead: Animal) -> void:
 		sprite.texture = dead.sprite.texture
 		sprite.hframes = dead.sprite.hframes
 		sprite.frame = 0
-		sprite.rotation = dead.facing
+		sprite.rotation = snappedf(dead.facing, TAU / 16.0)
 		sprite.modulate = Palette.MUTED
 		add_child(sprite)
 
