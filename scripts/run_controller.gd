@@ -20,6 +20,9 @@ var pending_growth_notice: String = ""
 @onready var menu = $UI/MainMenu
 @onready var debug_overlay = $UI/DebugOverlay
 @onready var sfx = $Sfx
+var feed_panel: Control
+var presentation_enabled: bool = true   # tests/probes only: compare with the layer absent
+var inspector: Control
 
 
 func _ready() -> void:
@@ -40,6 +43,20 @@ func _ready() -> void:
 	pause_menu.controls_toggled.connect(func(v): show_controls = v; hud.show_controls_pref = v)
 	results.new_run_requested.connect(start_run)
 	results.menu_requested.connect(go_menu)
+	PresentationSettings.load_once()
+	muted = PresentationSettings.muted
+	sfx.set_muted(muted)
+	feed_panel = Control.new()
+	feed_panel.set_script(preload("res://scripts/ui/activity_feed_panel.gd"))
+	feed_panel.name = "ActivityFeed"
+	$UI.add_child(feed_panel)
+	$UI.move_child(feed_panel, hud.get_index() + 1)
+	inspector = Control.new()
+	inspector.set_script(preload("res://scripts/ui/animal_inspector.gd"))
+	inspector.name = "Inspector"
+	$UI.add_child(inspector)
+	$UI.move_child(inspector, feed_panel.get_index() + 1)
+	pause_menu.presentation_changed.connect(_on_presentation_changed)
 	go_menu()
 
 
@@ -50,6 +67,9 @@ func go_menu() -> void:
 	state = RunState.MAIN_MENU
 	_hide_panels()
 	hud.visible = false
+	if feed_panel:
+		feed_panel.visible = false
+		inspector.visible = false
 	menu.visible = true
 
 
@@ -59,6 +79,7 @@ func start_run() -> void:
 	_hide_panels()
 	menu.visible = false
 	world = RUN_WORLD.instantiate()
+	world.presentation_enabled = presentation_enabled
 	world_holder.add_child(world)
 	world.start_run(forced_seed if OS.is_debug_build() else -1)
 	world.player_ctrl.clear_latches()   # the click that started the run must not bite
@@ -73,6 +94,10 @@ func start_run() -> void:
 	hud.show_controls_pref = show_controls
 	hud.visible = true
 	debug_overlay.eco = world
+	feed_panel.bind(world)
+	feed_panel.visible = true
+	inspector.bind(world)
+	inspector.visible = true
 	var dd = world.get_node_or_null("DebugDraw")
 	if dd:
 		dd.eco = world
@@ -86,6 +111,9 @@ func _free_world() -> void:
 		world.queue_free()
 	world = null
 	hud.eco = null
+	if feed_panel:
+		feed_panel.eco = null
+		inspector.eco = null
 	debug_overlay.eco = null
 
 
@@ -129,6 +157,7 @@ func _on_milestones(_count: int) -> void:
 	if state == RunState.ADAPTATION_PICK or world.frozen:
 		return
 	state = RunState.ADAPTATION_PICK
+	feed_panel.collapse()
 	# release a feeding claim safely; resuming needs a new E press (Ecosystem Spec 8)
 	world.player.stop_feed()
 	world.player_ctrl.clear_latches()
@@ -174,6 +203,12 @@ func _end(victory: bool) -> void:
 	results.open(victory, world)
 
 
+func _on_presentation_changed() -> void:
+	EcologyAudio.apply_volumes(preload("res://resources/balance/presentation.tres"))
+	if world and feed_panel:
+		feed_panel.expanded = PresentationSettings.feed == PresentationSettings.Feed.EXPANDED
+
+
 func _on_cue(kind: StringName, _pos: Vector2) -> void:
 	if world == null or world.player == null:
 		return
@@ -201,6 +236,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			_resume()
 		get_viewport().set_input_as_handled()
 		return
+	if state == RunState.RUNNING and world != null and not event.is_echo():
+		if event.is_action_pressed(&"toggle_activity"):
+			feed_panel.toggle()
+			get_viewport().set_input_as_handled()
+			return
+		if event.is_action_pressed(&"inspect_animal"):
+			inspector.inspect_at(world.get_global_mouse_position())
+			get_viewport().set_input_as_handled()
+			return
 	if not OS.is_debug_build() or world == null:
 		return
 	if event.is_action_pressed(&"debug_overlay"):
@@ -232,6 +276,16 @@ func _debug_key(code: int) -> void:
 		KEY_F9:
 			p.hp = p.max_hp
 			p.stamina = p.max_stamina
+		KEY_F2:  # developer view: cycle presentation layers (all / no icons / no traces / no audio / none)
+			if world.presentation:
+				var L = world.presentation.layers
+				var order = [[true, true, true], [false, true, true], [true, false, true], [true, true, false], [false, false, false]]
+				var cur = order.find([L["icons"], L["traces"], L["audio"]])
+				var nx = order[(cur + 1) % order.size()]
+				L["icons"] = nx[0]
+				L["traces"] = nx[1]
+				L["audio"] = nx[2]
+				world.feedback.emit("Layers: icons %s traces %s audio %s" % nx)
 		KEY_F10:
 			var r = RandomNumberGenerator.new()
 			r.randomize()

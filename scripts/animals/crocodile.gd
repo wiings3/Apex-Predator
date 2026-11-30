@@ -171,6 +171,8 @@ func _commit_lunge() -> void:
 	spend_stamina(lunge_cost())
 	since_lunge_start = 0.0
 	_set_act(Act.LUNGE, cfg.lunge_duration)
+	if eco.telemetry:
+		eco.telemetry.event("lunge", {"id": entity_id, "sp": "croc", "sub": submerged, "x": int(global_position.x), "y": int(global_position.y)})
 	submerged = was_sub
 	facing = lunge_heading
 	wake_time = 0.25
@@ -388,6 +390,9 @@ func _resolve_bite() -> void:
 	var target = CombatResolver.bite_query(self)
 	snap_time = 0.12
 	if is_player: eco.cue.emit(&"snap", global_position)
+	if eco.telemetry:
+		eco.telemetry.event("bite", {"id": entity_id, "sp": "croc", "hit": target != null, "target": target.entity_id if target else 0,
+			"x": int(global_position.x), "y": int(global_position.y)})
 	if target == null:
 		miss_snap = true
 		npc_sequence_missed = true
@@ -465,6 +470,8 @@ func update_visual() -> void:
 	super.update_visual()
 	if sprite and sprite.hframes >= 3 and snap_time > 0.0:
 		sprite.frame = 2
+	elif sprite and sprite.hframes >= 3 and act == Act.FEEDING:
+		sprite.frame = 2 if fmod(anim_time, 0.4) < 0.2 else 0   # jaw synced to the feeding action
 	if sprite and act == Act.GRAPPLE_HOLDER and rolling:
 		sprite.scale.y = -1.0 if int(since_roll_start * 25.0) % 2 == 0 else 1.0
 		sprite.modulate = Palette.CREAM if since_roll_start < 0.1 else sprite.modulate

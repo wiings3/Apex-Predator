@@ -138,9 +138,37 @@ func tick(_dt: float) -> bool:
 			_decay_one(true)
 		if not active_portion:
 			return true
-	if sprite:
-		sprite.modulate = Color(Palette.MUTED, 0.55 + 0.45 * float(portions_left) / portions_total)
+	_update_stage()
 	return portions_left <= 0 and not active_portion
+
+
+## Three coarse silhouettes from the real portion ledger (Experience Addendum 7):
+## full > 2/3, partly eaten > 1/3, scraps otherwise. Hard pixels, no alpha fades.
+var stage: int = 0
+
+
+func _update_stage() -> void:
+	var f = float(portions_left) / maxf(1.0, portions_total)
+	var s = 0 if f > 2.0 / 3.0 else (1 if f > 1.0 / 3.0 else 2)
+	if s == stage:
+		return
+	stage = s
+	if sprite:
+		sprite.modulate = Palette.MUTED
+		sprite.scale = Vector2.ONE * (1.0 if s == 0 else 0.7)
+		sprite.visible = s < 2
+	queue_redraw()
+
+
+func _draw() -> void:
+	if stage < 2:
+		return
+	var r = maxi(2, int(radius))
+	var c = Palette.MUTED
+	draw_rect(Rect2(-r, 0, 2, 1), c)
+	draw_rect(Rect2(r - 2, -1, 2, 1), c)
+	draw_rect(Rect2(-1, 1, 1, 1), c)
+	draw_rect(Rect2(0, -2, 1, 1), c)
 
 
 func _decay_one(force: bool = false) -> void:

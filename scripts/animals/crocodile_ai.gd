@@ -44,6 +44,8 @@ var food_obs: Array = []             # {pos, t}
 var intrusion_times: Array = []      # sim times (sampled at 5 Hz) a croc was inside 80 px of home
 var disturb_pos: Vector2
 var disturb_t: float = -99.0
+var disturb_window: float = 4.0
+var disturb_conf: float = 0.6
 var relocate_target = null           # Vector2
 var unsafe_t: float = 0.0
 var unproductive_t: float = 0.0
@@ -100,6 +102,20 @@ func note_food(p: Vector2) -> void:
 func on_disturbance(p: Vector2, _kind: StringName) -> void:
 	disturb_pos = p
 	disturb_t = eco.sim_time
+	disturb_window = 4.0
+	disturb_conf = 0.6
+
+
+## Fresh wound evidence (flagged): approximate point, lower confidence, own expiry.
+func on_evidence(p: Vector2, conf: float, expiry: float) -> void:
+	if eco.sim_time - disturb_t < disturb_window and disturb_conf > conf:
+		return   # a fresher, stronger disturbance is already being considered
+	disturb_pos = p
+	disturb_t = eco.sim_time
+	disturb_window = expiry
+	disturb_conf = conf
+	if eco.telemetry:
+		eco.telemetry.event("evidence_noticed", {"id": c.entity_id, "x": int(p.x), "y": int(p.y)})
 
 
 # ------------------------------------------------------------------ helpers
@@ -291,8 +307,8 @@ func _decide(_crocs: Array) -> void:
 			cands.append(brain.cand(&"scavenge", sc, cc, cc.global_position, "scav%d" % cc.death_id))
 			found_food = true
 		# a recent splash/struggle nearby is worth a look when hungry
-		if eco.sim_time - disturb_t < 4.0 and _within_limits(disturb_pos):
-			cands.append(brain.cand(&"investigate", c.hunger * 0.6 - brain.travel_cost(disturb_pos) - brain.risk_cost(disturb_pos), null, disturb_pos, "investigate"))
+		if eco.sim_time - disturb_t < disturb_window and _within_limits(disturb_pos):
+			cands.append(brain.cand(&"investigate", c.hunger * disturb_conf - brain.travel_cost(disturb_pos) - brain.risk_cost(disturb_pos), null, disturb_pos, "investigate"))
 	no_food_t = no_food_t + cfg.perception_interval if (c.hunger >= ec.need_urgent and not found_food) else 0.0
 	# territorial contest against an intruding peer (ordinary only)
 	if not boss and has_claim:
@@ -344,6 +360,8 @@ func _decide(_crocs: Array) -> void:
 		&"rest":
 			state = S.REST
 		&"investigate":
+			if state != S.INVESTIGATE and eco.telemetry:
+				eco.telemetry.event("investigate", {"id": c.entity_id, "sp": "croc", "x": int(c.global_position.x), "y": int(c.global_position.y)})
 			state = S.INVESTIGATE
 		&"relocate":
 			state = S.RELOCATE

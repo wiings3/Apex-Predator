@@ -78,7 +78,13 @@ var fear: float = 0.0
 var starve_h_time: float = 0.0
 var starve_t_time: float = 0.0
 var traits: Dictionary = {"bold": 1.0, "aware": 1.0, "aggr": 1.0, "social": 1.0, "persist": 1.0}
-var activity: StringName = &""       # graze, forage, drink, rest, flee, combat, travel (set by AI)
+const NOTABLE_ACTIVITY := [&"graze", &"forage", &"drink", &"rest", &"flee"]
+var activity: StringName = &""       # graze, forage, drink, rest, flee, combat, travel (set by AI, may flicker per tick)
+var committed_activity: StringName = &""   # activity held >= ACTIVITY_HOLD (drives events and poses)
+var pending_activity: StringName = &""
+var pending_since: float = 0.0
+const ACTIVITY_HOLD := 0.2
+var injured_flag: bool = false       # visible serious injury (hp below the presentation threshold)
 var activity_site = null             # HabitatMap.Site being used
 var group = null                     # SocialGroup
 var threat_mem: Array = []           # {id, animal, pos, t, conf, decay, kind}
@@ -291,6 +297,9 @@ func tick_common(dt: float) -> void:
 	if hp_bar_time > 0.0:
 		hp_bar_time -= dt
 	anim_time += dt
+	_commit_activity()
+	if injured_flag and hp_frac() >= 0.4:
+		injured_flag = false
 	# drowning (spec 5.4): land herbivores in deep water, held or free
 	if is_herbivore() and terrain == TerrainQuery.DEEP:
 		deep_time += dt
@@ -308,6 +317,26 @@ func tick_common(dt: float) -> void:
 	# fish stranded on land (spec 6.1)
 	if alive and is_fish() and terrain == TerrainQuery.LAND and grapple == null:
 		CombatResolver.apply_damage(self, cfg.fish_land_hp * dt, null, &"stranded")
+
+
+## Debounce the AI's per-tick activity into real transitions (Experience Addendum 1.1:
+## "actual transition, not each utility reevaluation").
+func _commit_activity() -> void:
+	var v = activity if NOTABLE_ACTIVITY.has(activity) else &""
+	if v == committed_activity:
+		pending_activity = v
+		return
+	if v != pending_activity:
+		pending_activity = v
+		pending_since = eco.sim_time
+		return
+	if eco.sim_time - pending_since < ACTIVITY_HOLD:
+		return
+	var old = committed_activity
+	committed_activity = v
+	if eco.telemetry:
+		eco.telemetry.event("activity", {"id": entity_id, "sp": String(species), "to": String(v), "from": String(old),
+			"group": group.id if group else 0, "x": int(global_position.x), "y": int(global_position.y)})
 
 
 ## Integrate velocity toward desired velocity and rotate facing (spec 4.2).
@@ -356,16 +385,46 @@ func base_color() -> Color:
 		_: return Palette.GREEN if is_player else Palette.OLIVE
 
 
+## Body language (Experience Addendum 3): read-only mapping from actual motion,
+## physical action and committed activity to a frame / 1-px offset. Never feeds back
+## into movement or AI. Idle phase is derived from the ID (no RNG).
+func pose_frame() -> int:
+	var spd = velocity.length()
+	var phase = anim_time + float(entity_id % 17) * 0.37
+	var n = sprite.hframes
+	if is_held():
+		return int(phase * 6.0) % 2                      # struggle: 2 poses at 6 fps
+	if spd >= 2.0:
+		var maxs = maxf(1.0, terrain_max_speed(false))
+		var k = clampf(spd / maxs, 0.0, 1.0)
+		var fps = lerpf(4.0, 7.0, k) if is_fish() else lerpf(4.0, 9.0, k)
+		if committed_activity == &"flee":
+			fps = maxf(fps, 8.0)
+		var cyc = phase * fps
+		if hp_frac() < 0.4 and not is_fish():
+			# limp: asymmetric gait from the real HP state (no speed change)
+			return 0 if fmod(cyc, 2.0) < 1.3 else 1
+		return int(cyc) % 2
+	if n >= 4:
+		match committed_activity:
+			&"graze", &"forage":
+				return 2 if fmod(phase, 0.8) < 0.6 else 0     # head down 0.6 s, up 0.2 s
+			&"drink":
+				return 2 if fmod(phase, 0.75) < 0.375 else 0  # 2-frame head motion, 0.75 s cycle
+			&"rest":
+				if int(phase / 1.75) % 2 == 1:
+					sprite.position = facing_vec().orthogonal().round()   # one-pixel settle
+				return 3
+	return 0
+
+
 func update_visual() -> void:
 	if sprite == null:
 		return
 	sprite.rotation = facing
-	var moving = velocity.length() > 4.0
+	sprite.position = Vector2.ZERO
 	if sprite.hframes > 1:
-		var fr = 0
-		if moving:
-			fr = int(anim_time * 7.0) % 2
-		sprite.frame = fr
+		sprite.frame = pose_frame()
 	var m = base_color()
 	if submerged:
 		m = Color(Palette.BLUE, 0.45)

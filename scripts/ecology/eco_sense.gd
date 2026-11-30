@@ -58,6 +58,15 @@ static func after_perceive(observer: Animal, newly: Array) -> void:
 		elif observer.controller and observer.controller.has_method("on_disturbance"):
 			observer.controller.on_disturbance(cue["pos"], cue["kind"])
 	observer.last_cue_check = now
+	# flagged wound evidence (Experience Addendum 7): an ordinary NPC croc notices only
+	# the nearest fresh local mark; approximate location, short expiry, one per 5 s.
+	var pc = eco.pres_cfg
+	if pc and pc.wound_ai_enabled and observer.is_croc() and not observer.is_player and not observer.is_boss and eco.traces:
+		if now - float(observer.get_meta("wound_seen_t", -99.0)) >= pc.wound_ai_gap:
+			var w = eco.traces.fresh_wound_near(observer.global_position)
+			if w != null and observer.controller and observer.controller.has_method("on_evidence"):
+				observer.set_meta("wound_seen_t", now)
+				observer.controller.on_evidence(w, pc.wound_ai_conf, pc.wound_ai_expiry)
 	EcoMemory.observe_sites(observer)
 	EcoMemory.purge(observer)
 

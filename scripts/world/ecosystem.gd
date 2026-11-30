@@ -57,6 +57,10 @@ var rng_wander := RandomNumberGenerator.new()
 var rng_res := RandomNumberGenerator.new()
 var rng_mig := RandomNumberGenerator.new()
 var habitat: HabitatMap
+var traces: TraceManager             # physical evidence (Experience Addendum 7)
+var presentation = null              # EcoPresentation (read-only experience layer)
+var presentation_enabled: bool = true
+var pres_cfg: PresentationConfig = preload("res://resources/balance/presentation.tres")
 var spatial: SpatialHash
 var telemetry: EcologyTelemetry
 var territory: TerritoryManager
@@ -139,6 +143,12 @@ func start_run(p_seed: int = -1, populate: bool = true, p_observer: bool = false
 	rng_mig.seed = hash([p_seed, "mig"])
 	observer = p_observer
 	telemetry = EcologyTelemetry.new(self, eco_cfg.event_ring)
+	traces = TraceManager.new(self, pres_cfg)
+	if presentation_enabled:
+		presentation = EcoPresentation.new()
+		presentation.name = "Presentation"
+		add_child(presentation)
+		presentation.setup(self)
 	spatial = SpatialHash.new()
 	habitat = HabitatMap.new(self, eco_cfg)
 	habitat.build(rng_res)
@@ -533,6 +543,10 @@ func step(dt: float) -> void:
 		elif boss_dead:
 			frozen = true
 			boss_died.emit()
+	# 10. physical evidence and the read-only experience layer (simulation time)
+	traces.step(dt)
+	if presentation:
+		presentation.sim_step(dt)
 	for a in animals:
 		a.update_visual()
 
@@ -827,6 +841,9 @@ func on_portion(eater: Animal, cc, xp: int) -> void:
 
 
 func on_damage(target: Animal, amount: float, attacker: Animal, kind: StringName) -> void:
+	if telemetry and target.alive and not target.injured_flag and target.hp_frac() < 0.4 and target.hp > 0.0:
+		target.injured_flag = true
+		telemetry.event("injured", {"id": target.entity_id, "sp": String(target.species), "x": int(target.global_position.x), "y": int(target.global_position.y)})
 	if target.is_player or (attacker and attacker.is_player):
 		if kind != &"drowning" and kind != &"stranded" and kind != &"starvation" and kind != &"dehydration":
 			damage_number.emit(target.global_position, amount, target.is_player)
@@ -845,6 +862,9 @@ func on_grapple_started(l) -> void:
 
 
 func on_grapple_ended(l, reason: StringName) -> void:
+	if telemetry and is_instance_valid(l.holder) and is_instance_valid(l.victim):
+		telemetry.event("grapple_end", {"holder": l.holder.entity_id, "victim": l.victim.entity_id, "victim_sp": String(l.victim.species),
+			"reason": String(reason), "x": int(l.victim.global_position.x), "y": int(l.victim.global_position.y)})
 	if l.holder.is_player or l.victim.is_player:
 		grapple_event.emit(reason)
 
@@ -861,6 +881,8 @@ func on_kick(_z: Animal, target: Animal) -> void:
 func teardown() -> void:
 	running = false
 	frozen = true
+	if presentation and is_instance_valid(presentation):
+		presentation.audio.stop_all()
 	if grapples:
 		grapples.clear()
 	if telemetry:

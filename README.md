@@ -61,6 +61,7 @@ All headless, from the project root:
 godot --headless --editor --quit                 # first time only: import assets
 godot --headless --script res://tests/run_tests.gd          # 138 automated checks (U01-U02, T01-T24 subset)
 godot --headless --script res://tests/eco_tests.gd          # 88 living-ecosystem checks (E01-E24)
+godot --headless --script res://tests/presentation_tests.gd # 56 experience/readability checks (P01-P22)
 godot --headless --script res://tests/soak.gd -- out 30 101 202   # ecosystem soak: CSV/JSONL/summary per seed
 godot --headless --script res://tests/bot_run.gd -- 1 20 boss   # normal-input bot playthrough, seed 1, max 20 min
 godot --headless --script res://tests/sim_smoke.gd -- park      # 2-minute ecosystem run with the player parked
@@ -108,6 +109,10 @@ Everything in spec sections 1–12 for the MVP milestone. Nothing from the 12.2 
 ## Living ecosystem
 
 NPCs have needs (hunger, thirst, fatigue, fear), memory and utility AI. Grass, aquatic food and drinking slots regrow, carcasses are split into portions and decay, rival crocs grow and hold territories, and animals arrive and leave through map-edge gates. See `ECOSYSTEM_TEST_REPORT.md` for the architecture, the deviations and the test results.
+
+## Reading the river
+
+Animals show what they are actually doing through movement and pose (grazing, drinking, resting, fleeing, struggling, limping). Small one-colour symbols mark real moments (`!` alarm, `+` injury, chevrons for a contest or growth). **Tab** opens a short log of what you have seen, and **Q** inspects the animal under the cursor (only what you have observed). Tracks, wakes, wound marks and remains linger for a while. Quiet wildlife sounds and a soft river bed play on their own buses. Cue level, activity log and volumes are in the pause menu. See `EXPERIENCE_REPORT.md`.
 
 ## Known limitations / deviations
 

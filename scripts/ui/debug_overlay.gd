@@ -53,6 +53,12 @@ func _process(_d: float) -> void:
 	lines.append("npc kills %d  npc portions %d  growth %d" % [eco.npc_kills, eco.npc_meals, eco.growth_events])
 	lines.append("claims %d  changes %d  contests %d  hunts %d/%d fail" % [eco.territory.claims.size(), eco.territory.changes, eco.telemetry.get_count("ev_contest"), eco.telemetry.get_count("ev_hunt_started"), eco.telemetry.get_count("ev_hunt_failed")])
 	lines.append("groups %d  alarms %d" % [eco.groups.size(), eco.telemetry.get_count("ev_alarm")])
+	if eco.presentation:
+		var pr = eco.presentation
+		var pcn = pr.counters()
+		lines.append("PRES icons %d traces %d voices %d obs %d feed %d (merged %d dropped %d)  layers i%s t%s a%s" % [pcn["icons"], pcn["traces"], pcn["voices"], pcn["obs_records"], pcn["feed_entries"], pcn["feed_merged"], pcn["feed_dropped"], "+" if pr.layers["icons"] else "-", "+" if pr.layers["traces"] else "-", "+" if pr.layers["audio"] else "-"])
+		lines.append("cue %s" % _short(pr.cues.counters))
+		lines.append("aud %s" % _short(pr.audio.counters))
 	lines.append("")
 	for e in eco.telemetry.last_events(8):
 		lines.append("%.0f %s" % [e["t"], e["kind"]])

@@ -158,6 +158,30 @@ ZEBRA = [
   "...................."],
 ]
 
+def head_down(fr, head_cols):
+    """Grazing/drinking pose: head pulled 1 px back toward the body (top-down: the
+    muzzle drops out of the silhouette). Only the rightmost head columns change."""
+    out = []
+    w = len(fr[0])
+    for r in fr:
+        row = list(r)
+        tip = max([i for i, c in enumerate(row) if c == '#'] or [-1])
+        if tip >= w - head_cols:
+            row[tip] = '.'
+        out.append("".join(row))
+    return out
+
+def rest_pose(fr, leg_rows):
+    """Resting pose: legs tucked (outer leg rows cleared), same body silhouette."""
+    out = []
+    for y, r in enumerate(fr):
+        out.append("." * len(r) if y in leg_rows else r)
+    return out
+
+# frames: 0 walk A, 1 walk B, 2 head down (graze/drink), 3 rest
+GAZELLE.append(head_down(GAZELLE[0], 4)); GAZELLE.append(rest_pose(GAZELLE[0], (0, 9)))
+ZEBRA.append(head_down(ZEBRA[0], 4)); ZEBRA.append(rest_pose(ZEBRA[0], (2, 10)))
+
 def fish(): from_grid("fish", FISH)
 def gazelle(): from_grid("gazelle", GAZELLE)
 def zebra(): from_grid("zebra", ZEBRA)

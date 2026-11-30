@@ -12,6 +12,7 @@ var muted: bool = false
 
 
 func _ready() -> void:
+	EcologyAudio.ensure_buses(preload("res://resources/balance/presentation.tres"))
 	#      key        dur   f_start f_end  noise  gain
 	_make(&"snap",    0.07, 520.0, 380.0, 0.00, 0.30)   # soft jaw click
 	_make(&"hit",     0.12, 150.0, 90.0,  0.10, 0.45)   # muted thump
@@ -52,6 +53,7 @@ func _make(key: StringName, dur: float, f0: float, f1: float, noise: float, gain
 	p.stream = w
 	p.volume_db = BASE_DB
 	p.max_polyphony = 1
+	p.bus = &"PlayerSFX" if AudioServer.get_bus_index("PlayerSFX") >= 0 else &"Master"
 	add_child(p)
 	players[key] = p
 
@@ -68,4 +70,6 @@ func play(key: StringName) -> void:
 
 func set_muted(m: bool) -> void:
 	muted = m
+	PresentationSettings.muted = m
+	PresentationSettings.save()
 	AudioServer.set_bus_mute(0, m)
