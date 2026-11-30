@@ -1,0 +1,38 @@
+[gd_resource type="Resource" script_class="SpeciesProfile" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/species_profile.gd" id="1_s"]
+
+[resource]
+script = ExtResource("1_s")
+species = &"warthog"
+display_name = "Warthog"
+max_hp = 38.0
+max_stamina = 80.0
+resistance = 40.0
+water_speed = 22.0
+land_speed = 95.0
+acceleration = 420.0
+turn_rate = 620.0
+radius = 5.0
+awareness = 85.0
+stamina_regen = 12.0
+body = &"land"
+modes = PackedStringArray("land", "wade")
+routine_terrain = PackedStringArray("land")
+emergency_terrain = PackedStringArray("shallow")
+drinks = true
+shallow_mult = 0.7
+diet = PackedStringArray("grass", "insects")
+escapes = PackedStringArray("run")
+defenses = PackedStringArray("tusk")
+social = &"herd"
+group_size = Vector2i(2, 4)
+danger_radius = 80.0
+attack_damage = 8.0
+attack_reach = 8.0
+attack_windup = 0.3
+attack_recovery = 0.5
+attack_cooldown = 1.6
+attack_stamina = 10.0
+insect_relief = 4.0
+color = &"muted"

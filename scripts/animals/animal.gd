@@ -43,6 +43,7 @@ var submerged: bool = false
 
 ## Desired movement as world-space velocity (px/s) requested by the controller.
 var desired_velocity: Vector2 = Vector2.ZERO
+var burst: float = 1.0                 # one-tick speed-cap multiplier set by species AI (bursts)
 ## Desired facing (radians) requested by controller; null-equivalent when NAN.
 var desired_facing: float = NAN
 var move_mult: float = 1.0        # action-state movement multiplier
@@ -94,6 +95,16 @@ var contacts: Array = []             # crocs: {id, animal, pos, t, grip}
 var alarm_sent: Dictionary = {}      # threat id -> sim time of last alarm
 var last_cue_check: float = 0.0
 var spawn_event: int = 0
+
+# ---- species capabilities (Species Instincts Spec 2, 5). Simulation state, not visuals.
+var airborne: bool = false           # completed takeoff: ineligible for ground attacks/feeding
+var shell: bool = false              # turtle retracted: approved defensive modifiers apply
+var route_mask: int = 0              # SpeciesKit terrain bits for routine movement (0 = legacy rules)
+var emerg_mask: int = 0              # extra cells allowed while escaping
+var emergency: bool = false          # set by the AI while escaping (emergency terrain allowed)
+var pursuit_cd: Dictionary = {}      # target id -> sim time the pursuit cooldown ends
+var fail_log: Dictionary = {}        # target id -> [failure times within 30 s]
+var neg_mem: Array = []              # bounded failed-strategy memory (8 entries, 30 s)
 
 var sprite: Sprite2D
 var overlay: Node2D
@@ -151,6 +162,8 @@ func init_animal(p_eco, p_id: int, p_profile: SpeciesProfile) -> void:
 		bite_reach = profile.bite_reach
 		stamina_regen = profile.stamina_regen
 		awareness = profile.awareness
+		route_mask = SpeciesKit.mask_of(profile.routine_terrain) if profile.body != &"" and not profile.body in [&"fish", &"croc"] and not is_herbivore() else 0
+		emerg_mask = SpeciesKit.mask_of(profile.emergency_terrain) if route_mask != 0 else 0
 	regen_delay = cfg.regen_delay
 	hp = max_hp
 	stamina = max_stamina
@@ -204,6 +217,17 @@ func is_fish() -> bool:
 	return species == &"fish"
 
 
+## Terrestrial mammal (drowns in deep water; land escape rules): gazelle, zebra and the
+## land trial species. Driven by the profile body class, not species names.
+func is_land_animal() -> bool:
+	return is_herbivore() or (profile != null and profile.body == &"land")
+
+
+## Gill-breathing animal that is hurt when stranded on land.
+func is_aquatic() -> bool:
+	return is_fish() or (profile != null and profile.body == &"bigfish")
+
+
 func facing_vec() -> Vector2:
 	return Vector2.from_angle(facing)
 
@@ -235,11 +259,21 @@ func terrain_max_speed(include_submerge: bool = true) -> float:
 			if terrain == TerrainQuery.SHALLOW:
 				return land_speed * cfg.herbivore_shallow_mult
 			return water_speed
-		_:
+		&"croc":
 			var s = land_speed if terrain == TerrainQuery.LAND else water_speed
 			if include_submerge and submerged:
 				s *= submerged_speed_mult()
 			return s
+		_:
+			if airborne:
+				return profile.air_speed
+			if profile and profile.body == &"bigfish":
+				return water_speed if terrain != TerrainQuery.LAND else 0.0
+			if terrain == TerrainQuery.LAND:
+				return land_speed
+			if terrain == TerrainQuery.SHALLOW:
+				return maxf(land_speed * profile.shallow_mult, water_speed) if profile else water_speed
+			return water_speed
 
 
 func submerged_speed_mult() -> float:
@@ -284,6 +318,8 @@ func on_damaged(amount: float, attacker: Animal, kind: StringName) -> void:
 		hp_bar_time = cfg.npc_bar_time
 	if attacker:
 		remember_forced(attacker)
+		if controller and controller.has_method("on_damaged_by"):
+			controller.on_damaged_by(attacker)
 	damaged.emit(self, amount, attacker, kind)
 
 
@@ -305,7 +341,7 @@ func tick_common(dt: float) -> void:
 	if injured_flag and hp_frac() >= 0.4:
 		injured_flag = false
 	# drowning (spec 5.4): land herbivores in deep water, held or free
-	if is_herbivore() and terrain == TerrainQuery.DEEP:
+	if is_land_animal() and terrain == TerrainQuery.DEEP and not airborne:
 		deep_time += dt
 		if deep_time >= cfg.drown_delay:
 			stamina = maxf(0.0, stamina - cfg.drown_stamina * dt)
@@ -319,7 +355,7 @@ func tick_common(dt: float) -> void:
 	else:
 		deep_time = 0.0
 	# fish stranded on land (spec 6.1)
-	if alive and is_fish() and terrain == TerrainQuery.LAND and grapple == null:
+	if alive and is_aquatic() and terrain == TerrainQuery.LAND and grapple == null:
 		CombatResolver.apply_damage(self, cfg.fish_land_hp * dt, null, &"stranded")
 
 
@@ -353,8 +389,9 @@ func tick_locomotion(dt: float) -> void:
 		velocity = Vector2.ZERO
 	else:
 		var target = desired_velocity * move_mult
-		var cap = terrain_max_speed() * move_mult
-		if is_fish() and terrain == TerrainQuery.LAND:
+		var cap = terrain_max_speed() * move_mult * burst
+		burst = 1.0
+		if is_aquatic() and terrain == TerrainQuery.LAND:
 			cap = cfg.fish_flop_speed
 		if target.length() > cap:
 			target = target.normalized() * cap
@@ -372,7 +409,23 @@ func apply_motion(dt: float) -> void:
 	# No static obstacles exist inside the MVP map; the world boundary is the only
 	# blocker, so integrate directly (deterministic, physics-space independent).
 	if velocity.length_squared() > 0.0:
+		var old = global_position
 		global_position += velocity * dt
+		# capability-driven species: movement itself enforces legal terrain every tick
+		# (spec 2.2); grapples and forced displacement are exempt, then recover.
+		if route_mask != 0 and not airborne and grapple == null and override_velocity == null:
+			if not SpeciesKit.terrain_ok(self, global_position, emergency) and SpeciesKit.terrain_ok(self, old, emergency):
+				var slide_x = Vector2(global_position.x, old.y)
+				var slide_y = Vector2(old.x, global_position.y)
+				if SpeciesKit.terrain_ok(self, slide_y, emergency):
+					global_position = slide_y
+					velocity.x = 0.0
+				elif SpeciesKit.terrain_ok(self, slide_x, emergency):
+					global_position = slide_x
+					velocity.y = 0.0
+				else:
+					global_position = old
+					velocity = Vector2.ZERO
 	var clamped = TerrainQuery.clamp_to_world(global_position, radius)
 	if clamped != global_position:
 		global_position = clamped
@@ -382,6 +435,8 @@ func apply_motion(dt: float) -> void:
 # ---------------------------------------------------------------- visuals
 ## Flat palette colour for this animal's white silhouette sprite.
 func base_color() -> Color:
+	if profile and profile.color != &"" and not is_croc():
+		return Palette.named(profile.color)
 	match species:
 		&"fish": return Palette.BLUE
 		&"gazelle": return Palette.TAN
@@ -393,6 +448,10 @@ func base_color() -> Color:
 ## physical action and committed activity to a frame / 1-px offset. Never feeds back
 ## into movement or AI. Idle phase is derived from the ID (no RNG).
 func pose_frame() -> int:
+	if controller and controller.has_method("pose_override"):
+		var f = controller.pose_override()
+		if f >= 0:
+			return f
 	var spd = velocity.length()
 	var phase = anim_time + float(entity_id % 17) * 0.37
 	var n = sprite.hframes

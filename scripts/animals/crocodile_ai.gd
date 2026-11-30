@@ -140,7 +140,7 @@ func _viability(t: Animal) -> float:
 	if c.bite_damage >= t.hp:
 		return 1.0
 	var g = CombatResolver.effective_grip(c.grip, c.stamina, c.max_stamina, c.terrain == TerrainQuery.LAND)
-	var ht = t.terrain if t.is_herbivore() else -1
+	var ht = t.terrain if t.is_land_animal() else -1
 	var r = CombatResolver.effective_resistance(t.resistance, t.max_stamina, t.max_stamina, t.hp, t.max_hp, ht)
 	var ratio = g / maxf(r, 1.0)
 	if ratio >= 1.2:
@@ -224,6 +224,8 @@ func think() -> void:
 		_think_boss(crocs)
 	else:
 		_think_rival_emergency(crocs, nearest_big)
+		if state != S.FLEE and state != S.DUEL and _yield_to_wildlife():
+			return
 	if state == S.DUEL or state == S.FLEE:
 		return
 	if state == S.FEED:
@@ -238,8 +240,24 @@ func think() -> void:
 	_decide(crocs)
 
 
+## Routine terrestrial pursuit stays within 24 px of water and 1.5 s of continuous land
+## chase (Species Spec 2, provisional; stricter than the profile's inland limit).
+const HUNT_INLAND := 24.0
+const LAND_CHASE := 1.5
+var land_chase: float = 0.0
+var fail_reason: String = ""
+
+
 func _hunt_still_valid() -> bool:
 	if not target.alive or target.departed or target.grapple != null:
+		fail_reason = "target_gone"
+		return false
+	if target.airborne:
+		fail_reason = "airborne"
+		return false
+	land_chase = land_chase + cfg.perception_interval if (c.terrain == TerrainQuery.LAND and state == S.STALK) else 0.0
+	if land_chase > LAND_CHASE:
+		fail_reason = "land_chase"
 		return false
 	var persist = float(c.traits.get("persist", 1.0))
 	if not Perception.is_remembered(c, target):
@@ -248,18 +266,25 @@ func _hunt_still_valid() -> bool:
 		return target_lost <= ec.search_timeout * persist
 	target_lost = 0.0
 	target_pos = Perception.known_pos(c, c.memory[target.entity_id])
-	return _within_limits(target_pos) and chase_time <= ec.hunt_timeout * persist
+	if not _within_limits(target_pos) or _inland(target_pos) > HUNT_INLAND:
+		fail_reason = "out_of_range"
+		return false
+	if chase_time > ec.hunt_timeout * persist:
+		fail_reason = "budget"
+		return false
+	return true
 
 
 func _fail_hunt() -> void:
 	if target:
-		brain.ban("hunt%d" % target.entity_id, ec.hunt_blacklist_time)
-		if eco.telemetry:
-			eco.telemetry.event("hunt_failed", {"id": c.entity_id, "target": target.entity_id, "tsp": String(target.species)})
+		# shared failure memory: 6 / 12 / 20 s per-target cooldown (Species Spec 5)
+		SpeciesKit.record_failure(c, target, "bank_ambush", fail_reason if fail_reason != "" else "lost")
+	fail_reason = ""
 	_end_goal()
 
 
 func _end_goal() -> void:
+	land_chase = 0.0
 	target = null
 	target_carcass = null
 	target_lost = 0.0
@@ -284,8 +309,13 @@ func _decide(_crocs: Array) -> void:
 				continue
 			if boss and o.species == &"zebra":
 				continue   # MVP 7.5: the dominant croc eats fish/gazelle
+			if not o.is_croc():
+				# Species Spec 4.1: diet/relationship, flight state and pursuit cooldown are
+				# hard gates; hunger never overrides them
+				if SpeciesKit.hunt_gate(c, o, "bank_ambush") != "":
+					continue
 			var p = Perception.known_pos(c, c.memory[id])
-			if not _within_limits(p):
+			if not _within_limits(p) or _inland(p) > HUNT_INLAND:
 				continue
 			var via = _viability(o)
 			if via <= 0.0:
@@ -297,6 +327,8 @@ func _decide(_crocs: Array) -> void:
 		for m in c.carcass_mem:
 			var cc = m["cc"]
 			if not is_instance_valid(cc) or cc.portions_left <= 0 or not _within_limits(cc.global_position):
+				continue
+			if SpeciesKit.cooldown_active(c, cc.death_id + 1000000):
 				continue
 			var pen = 0.0
 			var cl = cc.claimant
@@ -466,6 +498,28 @@ func _think_boss(crocs: Array) -> void:
 			if hostile and not Perception.is_remembered(c, hostile):
 				hostile = null
 			_end_goal()
+
+
+## Species Spec 8.7: a croc that perceives a dangerous non-prey animal (hippo) close by
+## evaluates it and voluntarily relocates. No repulsion field: only perceived animals.
+const YIELD_GAP := 18.0
+
+
+func _yield_to_wildlife() -> bool:
+	for e in Perception.remembered(c, func(o: Animal): return not o.is_croc() and not o.airborne and Relations.has(c, o, Relations.THREAT_NEAR | Relations.THREAT | Relations.THREAT_BIGGER)):
+		var o: Animal = e["animal"]
+		var gap = float(e["dist"]) - o.radius - c.radius
+		var hostile_now = o.controller is WildAI and o.controller.state in [WildAI.S.DEFEND, WildAI.S.ATTACK] and o.controller.defend_target == c
+		if gap <= YIELD_GAP or hostile_now:
+			if c.act == Crocodile.Act.GRAPPLE_HOLDER:
+				return false
+			EcoMemory.add_threat(c, o, e["pos"], ec.conf_direct, ec.decay_direct, &"direct")
+			if eco.telemetry:
+				eco.telemetry.event("yield", {"id": c.entity_id, "sp": String(c.species), "vs": o.entity_id, "vsp": String(o.species)})
+			_start_flee(e["pos"])
+			return true
+		break
+	return false
 
 
 func _start_flee(threat_p: Vector2) -> void:
@@ -750,7 +804,7 @@ func _tick_stalk(dt: float) -> void:
 	if _free() and not c.submerged and c.terrain == TerrainQuery.DEEP and not Perception.is_remembered(target, c):
 		c.request_submerge_toggle()
 	var spd = c.water_speed * cfg.croc_patrol_mult
-	if target.is_herbivore() and TerrainQuery.at(tp) == TerrainQuery.LAND:
+	if target.is_land_animal() and TerrainQuery.at(tp) == TerrainQuery.LAND:
 		# water-side approach; wait in ambush up to 8 s if the prey stays inland
 		var lat = TerrainQuery.lateral(tp)
 		var shore = Vector2(TerrainQuery.center_x(tp.y) + signf(lat) * (TerrainQuery.wet_half(tp.y) - 4.0), tp.y)
@@ -760,6 +814,7 @@ func _tick_stalk(dt: float) -> void:
 			ambush_time += dt
 			c.desired_velocity = Vector2.ZERO
 			if ambush_time > ec.ambush_wait:
+				fail_reason = "ambush_timeout"
 				_fail_hunt()
 				return
 		else:
@@ -771,7 +826,7 @@ func _tick_stalk(dt: float) -> void:
 		return
 	var in_front = _angle_to(tp) <= 30.0
 	var lunge_range = 30.0 if c.terrain != TerrainQuery.LAND else 18.0
-	c.grapple_desire = not target.is_fish()
+	c.grapple_desire = not target.is_fish() and target.radius >= 4.0
 	if d <= _bite_range(target) and in_front:
 		c.request_bite(c.grapple_desire)
 	elif d - target.radius <= lunge_range and in_front:
@@ -787,7 +842,7 @@ func _tick_holding(_dt: float) -> void:
 	if not v.alive or c.stamina < low_st or (l.ratio < 0.55 and not boss):
 		c.request_release()
 		return
-	if v.is_herbivore() and v.terrain != TerrainQuery.DEEP:
+	if v.is_land_animal() and v.terrain != TerrainQuery.DEEP:
 		c.desired_velocity = TerrainQuery.deeper_direction(v.global_position) * c.water_speed
 	elif v.is_croc():
 		c.desired_velocity = Vector2.ZERO

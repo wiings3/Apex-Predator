@@ -1,0 +1,41 @@
+[gd_resource type="Resource" script_class="SpeciesProfile" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/species_profile.gd" id="1_s"]
+
+[resource]
+script = ExtResource("1_s")
+species = &"hippo"
+display_name = "Hippo"
+max_hp = 260.0
+max_stamina = 140.0
+resistance = 220.0
+water_speed = 45.0
+land_speed = 40.0
+acceleration = 160.0
+turn_rate = 220.0
+radius = 13.0
+awareness = 80.0
+stamina_regen = 14.0
+body = &"hippo"
+modes = PackedStringArray("aquatic_walk", "land")
+routine_terrain = PackedStringArray("deep", "shallow", "land")
+emergency_terrain = PackedStringArray()
+max_shore_dist = 140.0
+diet = PackedStringArray("grass")
+escapes = PackedStringArray("swim")
+defenses = PackedStringArray("charge")
+social = &"solitary"
+danger_radius = 40.0
+shallow_mult = 1.0
+attack_damage = 18.0
+attack_reach = 10.0
+attack_windup = 0.3
+attack_recovery = 0.7
+attack_cooldown = 2.0
+attack_stamina = 15.0
+chase_limit = 1.0
+warn_radius = 24.0
+defend_radius = 10.0
+defend_zone = 40.0
+display_time = 0.6
+color = &"muted"

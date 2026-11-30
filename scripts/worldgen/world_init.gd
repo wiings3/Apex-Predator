@@ -115,6 +115,7 @@ func _populate() -> void:
 	world.presentation_enabled = false      # no presentation during warmup (spec 6.2)
 	world.visible = false
 	holder.add_child(world)
+	world.roster = wcfg.roster
 	world.start_generated(layout)
 	_lap("populate")
 	report["roster"] = {"fish": world.living_count(&"fish"), "gazelle": world.living_count(&"gazelle"), "zebra": world.living_count(&"zebra"),

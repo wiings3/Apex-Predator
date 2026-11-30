@@ -138,5 +138,6 @@ func stuck(dt: float, travelling: bool) -> bool:
 		ban(key, cfg.blacklist_time)
 		if a.eco.telemetry:
 			a.eco.telemetry.count("no_progress")
+			a.eco.telemetry.count("no_progress_%s_%s" % [a.species, intent])
 		return true
 	return false

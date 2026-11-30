@@ -26,9 +26,21 @@ static func effective_resistance(resistance: float, stamina: float, max_stamina:
 
 static func ratio_of(holder: Animal, victim: Animal) -> float:
 	var g = effective_grip(holder.grip, holder.stamina, holder.max_stamina, holder.is_croc() and holder.terrain == TerrainQuery.LAND)
-	var ht = victim.terrain if victim.is_herbivore() else -1
+	var ht = victim.terrain if victim.is_land_animal() else -1
 	var r = effective_resistance(victim.resistance, victim.stamina, victim.max_stamina, victim.hp, victim.max_hp, ht)
+	if victim.shell:
+		r *= cfg_shell_resist()
 	return g / maxf(r, 1.0)
+
+
+## Turtle shell (Species Spec 8.9): a state-specific defence, trial values pending
+## approval. Retracted: grip resistance x3, incoming bite/strike damage x0.35.
+static func cfg_shell_resist() -> float:
+	return 3.0
+
+
+static func cfg_shell_damage() -> float:
+	return 0.35
 
 
 static func angle_between(a: Vector2, b: Vector2) -> float:
@@ -65,6 +77,8 @@ static func bite_query(att: Animal) -> Animal:
 	for a in att.eco.animals:
 		if a == att or not a.alive:
 			continue
+		if a.airborne:
+			continue   # flying birds are not eligible for ground melee (Species Spec 2.1)
 		if att.grapple and att.grapple.victim == a:
 			continue
 		var d = a.global_position.distance_to(center)
@@ -80,7 +94,7 @@ static func bite_query(att: Animal) -> Animal:
 
 
 static func can_be_grappled(target: Animal) -> bool:
-	if not target.alive or target.grapple != null:
+	if not target.alive or target.grapple != null or target.airborne:
 		return false
 	if target.is_croc():
 		var c = target as Crocodile
@@ -113,6 +127,8 @@ static func apply_damage(target: Animal, amount: float, attacker: Animal, kind: 
 		return
 	if target.is_player and target is Crocodile and (kind == &"bite" or kind == &"kick" or kind == &"roll"):
 		amount *= (target as Crocodile).act_value(&"incoming_hp_mult", 1.0)
+	if target.shell and (kind == &"bite" or kind == &"roll" or kind == &"strike"):
+		amount *= cfg_shell_damage()
 	var by_player = attacker != null and attacker.is_player
 	if target.is_boss and not by_player:
 		amount = minf(amount, target.hp - 1.0)
@@ -130,7 +146,7 @@ static func apply_damage(target: Animal, amount: float, attacker: Animal, kind: 
 		target.killed_by_player = true
 	elif attacker != null:
 		target.killed_by_player = false
-	if kind == &"bite" or kind == &"roll" or kind == &"kick":
+	if kind == &"bite" or kind == &"roll" or kind == &"kick" or kind == &"strike" or kind == &"tusk":
 		target.on_hit_interrupt(kind)
 	target.on_damaged(amount, attacker, kind)
 	target.eco.on_damage(target, amount, attacker, kind)

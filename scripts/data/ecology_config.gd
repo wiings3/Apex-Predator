@@ -29,7 +29,15 @@ extends Resource
 @export var aquatic_regen: float = 0.50
 @export var patch_min_units: float = 5.0
 ## units consumed per second while actually feeding at a patch
-@export var consume_rate: Dictionary = {"gazelle": 2.0, "zebra": 3.0, "fish": 1.0}
+@export var consume_rate: Dictionary = {"gazelle": 2.0, "zebra": 3.0, "fish": 1.0,
+	"hippo": 3.0, "warthog": 1.5, "turtle": 0.6, "frog": 1.0, "monitor": 1.0}
+## Insect patches (Species Spec 7): renewable local resource, not individual NPCs.
+## 12 patches on grass/reed/shallow anchors; forage 0.5 units per 0.5 s (1 unit/s).
+@export var insect_patches: int = 12
+@export var insect_capacity: float = 12.0
+@export var insect_start: Vector2 = Vector2(6.0, 12.0)
+@export var insect_regen: float = 0.08
+@export var insect_radius: float = 10.0
 @export var drink_slots: int = 3
 @export var drink_slot_spacing: float = 8.0
 @export var slot_arrival_timeout: float = 10.0
@@ -45,8 +53,19 @@ extends Resource
 	"zebra": [0.32, 0.48, 0.18, 4.0, 5.0],
 	"croc": [0.34, 0.0, 0.12, 3.0, 0.0],
 	"boss": [0.25, 0.0, 0.10, 3.0, 0.0],
+	# trial species (Species Spec 7; proposed values, need approval for standard runs)
+	"heron": [0.18, 0.0, 0.14, 3.0, 0.0],
+	"bigfish": [0.24, 0.0, 0.14, 3.0, 0.0],
+	"vulture": [0.07, 0.0, 0.10, 3.0, 0.0],
+	"hyena": [0.30, 0.35, 0.16, 3.5, 0.0],
+	"lion": [0.26, 0.30, 0.20, 3.5, 0.0],
+	"hippo": [0.22, 0.0, 0.12, 3.0, 4.0],
+	"frog": [0.22, 0.0, 0.14, 3.0, 8.0],
+	"turtle": [0.16, 0.0, 0.10, 3.0, 5.0],
+	"warthog": [0.28, 0.45, 0.18, 4.0, 5.0],
+	"monitor": [0.16, 0.0, 0.14, 3.0, 4.0],
 }
-@export var drink_rate: Dictionary = {"gazelle": 18.0, "zebra": 14.0}
+@export var drink_rate: Dictionary = {"gazelle": 18.0, "zebra": 14.0, "hyena": 16.0, "lion": 14.0, "warthog": 16.0}
 @export var exertion_fatigue: float = 0.8
 @export var need_eligible: float = 35.0
 @export var need_search: float = 55.0
@@ -112,7 +131,7 @@ extends Resource
 @export var adopt_sep: float = 140.0
 @export var adopt_time: float = 20.0
 @export var adopt_range: float = 90.0
-@export var max_group: Dictionary = {"gazelle": 10, "zebra": 7, "fish": 8}
+@export var max_group: Dictionary = {"gazelle": 10, "zebra": 7, "fish": 8, "hyena": 4, "lion": 3, "warthog": 4}
 @export var leader_share_thirst: float = 50.0
 @export var follower_thirst: float = 35.0
 
@@ -148,6 +167,17 @@ extends Resource
 	"croc_subadult": [4, 28, 16.0, 24.0, 24.0, 0.375],
 	"croc_adult": [4, 48, 25.0, 35.0, 30.0, 0.375],
 	"croc_large": [4, 64, 32.0, 44.0, 32.0, 0.45],
+	# trial species: player XP here is PROPOSED and needs approval (Species Spec 1)
+	"heron": [1, 8, 4.0, 8.0, 20.0, 0.50],
+	"bigfish": [1, 9, 5.0, 10.0, 22.0, 0.50],
+	"vulture": [1, 8, 4.0, 8.0, 20.0, 0.50],
+	"hyena": [3, 24, 12.0, 18.0, 24.0, 0.40],
+	"lion": [4, 36, 20.0, 26.0, 26.0, 0.40],
+	"hippo": [6, 80, 40.0, 50.0, 30.0, 0.45],
+	"frog": [1, 2, 1.0, 3.0, 10.0, 0.30],
+	"turtle": [1, 10, 6.0, 10.0, 22.0, 0.60],
+	"warthog": [2, 16, 9.0, 15.0, 24.0, 0.45],
+	"monitor": [1, 9, 5.0, 9.0, 20.0, 0.50],
 }
 @export var decay_start: float = 60.0
 @export var decay_interval: float = 15.0
@@ -179,6 +209,16 @@ extends Resource
 	"gazelle": [14, 8, 14, 20],
 	"zebra": [8, 5, 8, 12],
 	"croc": [3, 2, 3, 5],
+	"heron": [2, 1, 2, 3],
+	"bigfish": [2, 1, 2, 4],
+	"vulture": [2, 0, 2, 3],
+	"hyena": [3, 2, 3, 4],
+	"lion": [2, 1, 2, 3],
+	"hippo": [1, 1, 1, 2],
+	"frog": [3, 2, 3, 6],
+	"turtle": [2, 1, 2, 4],
+	"warthog": [2, 1, 2, 4],
+	"monitor": [1, 0, 1, 3],
 }
 @export var global_cap: int = 80
 ## species -> [budget replenish /s, budget cap, group min, group max, min seconds between group starts, initial budget]
@@ -187,6 +227,16 @@ extends Resource
 	"gazelle": [0.055, 6.0, 2, 4, 30.0, 3.0],
 	"zebra": [0.033, 4.0, 2, 3, 40.0, 2.0],
 	"croc": [0.010, 2.0, 1, 1, 75.0, 1.0],
+	"heron": [0.006, 1.0, 1, 1, 90.0, 0.0],
+	"bigfish": [0.008, 1.0, 1, 1, 90.0, 0.0],
+	"vulture": [0.006, 1.0, 1, 2, 120.0, 0.0],
+	"hyena": [0.005, 2.0, 1, 2, 150.0, 0.0],
+	"lion": [0.003, 1.0, 1, 1, 180.0, 0.0],
+	"hippo": [0.002, 1.0, 1, 1, 240.0, 0.0],
+	"frog": [0.010, 2.0, 1, 2, 60.0, 0.0],
+	"turtle": [0.005, 1.0, 1, 1, 120.0, 0.0],
+	"warthog": [0.005, 2.0, 1, 2, 120.0, 0.0],
+	"monitor": [0.004, 1.0, 1, 1, 150.0, 0.0],
 }
 @export var habitat_food_min: float = 0.25
 @export var croc_habitat_min: float = 0.55

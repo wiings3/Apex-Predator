@@ -1,0 +1,34 @@
+[gd_resource type="Resource" script_class="SpeciesProfile" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/species_profile.gd" id="1_s"]
+
+[resource]
+script = ExtResource("1_s")
+species = &"vulture"
+display_name = "Vulture"
+max_hp = 18.0
+max_stamina = 50.0
+resistance = 16.0
+water_speed = 0.0
+land_speed = 26.0
+air_speed = 80.0
+acceleration = 200.0
+turn_rate = 360.0
+radius = 5.0
+awareness = 120.0
+stamina_regen = 12.0
+body = &"bird"
+modes = PackedStringArray("land", "flight")
+routine_terrain = PackedStringArray("land")
+emergency_terrain = PackedStringArray()
+diet = PackedStringArray()
+carrion = PackedStringArray("fish", "bigfish", "gazelle", "zebra", "warthog", "hyena", "lion", "hippo", "heron", "turtle", "monitor", "croc_juvenile", "croc_subadult", "croc_adult", "croc_large")
+strategies = PackedStringArray("scavenge")
+escapes = PackedStringArray("fly")
+social = &"loose"
+danger_radius = 50.0
+takeoff_time = 0.25
+landing_time = 0.35
+color = &"muted"
+carcass_sight = 48.0
+carcass_sight_air = 96.0

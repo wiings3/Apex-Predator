@@ -89,7 +89,7 @@ func _routine() -> bool:
 
 
 func _threats() -> Array:
-	return Perception.remembered(a, func(o: Animal): return o.is_croc())
+	return Perception.remembered(a, func(o: Animal): return Relations.is_threat(a, o))
 
 
 # ---------------------------------------------------------------- think (5 Hz)

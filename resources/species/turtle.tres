@@ -1,0 +1,29 @@
+[gd_resource type="Resource" script_class="SpeciesProfile" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/species_profile.gd" id="1_s"]
+
+[resource]
+script = ExtResource("1_s")
+species = &"turtle"
+display_name = "Turtle"
+max_hp = 30.0
+max_stamina = 60.0
+resistance = 45.0
+water_speed = 22.0
+land_speed = 12.0
+acceleration = 120.0
+turn_rate = 260.0
+radius = 4.0
+awareness = 60.0
+stamina_regen = 10.0
+body = &"amphibian"
+modes = PackedStringArray("swim", "land")
+routine_terrain = PackedStringArray("deep", "shallow", "land")
+emergency_terrain = PackedStringArray()
+max_shore_dist = 12.0
+diet = PackedStringArray("aquatic")
+escapes = PackedStringArray("shell", "dive")
+social = &"loose"
+danger_radius = 45.0
+shallow_mult = 1.0
+color = &"olive"

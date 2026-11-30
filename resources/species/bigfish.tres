@@ -1,0 +1,35 @@
+[gd_resource type="Resource" script_class="SpeciesProfile" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/species_profile.gd" id="1_s"]
+
+[resource]
+script = ExtResource("1_s")
+species = &"bigfish"
+display_name = "Tigerfish"
+max_hp = 22.0
+max_stamina = 60.0
+resistance = 20.0
+water_speed = 80.0
+land_speed = 0.0
+acceleration = 420.0
+turn_rate = 520.0
+radius = 5.0
+awareness = 72.0
+stamina_regen = 12.0
+body = &"bigfish"
+modes = PackedStringArray("swim")
+routine_terrain = PackedStringArray("deep", "shallow")
+emergency_terrain = PackedStringArray()
+strategies = PackedStringArray("aquatic_pursuit")
+escapes = PackedStringArray("swim")
+social = &"solitary"
+danger_radius = 55.0
+attack_damage = 9.0
+attack_reach = 6.0
+attack_windup = 0.12
+attack_recovery = 0.4
+attack_cooldown = 1.0
+attack_stamina = 8.0
+chase_limit = 4.0
+color = &"blue"
+carcass_sight = 40.0
