@@ -80,9 +80,9 @@ func think() -> void:
 		if away.length_squared() < 0.01:
 			away = Vector2.from_angle(a.facing)
 		if flee_timer <= 0.0:
-			var jitter = deg_to_rad(eco.rng.randf_range(-35.0, 35.0))
+			var jitter = deg_to_rad(a.ai_rng.randf_range(-35.0, 35.0))
 			flee_heading = _water_heading(away.angle() + jitter)
-			flee_timer = eco.rng.randf_range(0.22, 0.40)
+			flee_timer = a.ai_rng.randf_range(0.22, 0.40)
 		return
 	if state == S.FLEE or state == S.RECOVER:
 		return
@@ -177,7 +177,7 @@ func _school_steer() -> void:
 	wand = wand.normalized() if wand.length() > 2.0 else Vector2.ZERO
 	steer = coh * 0.20 + sep.normalized() * 0.30 + wand * 0.50
 	var lat = TerrainQuery.lateral(a.global_position)
-	if absf(lat) > cfg.shallow_half_width - 8.0:
+	if absf(lat) > TerrainQuery.wet_half(a.global_position.y) - 8.0:
 		steer += Vector2(-signf(lat), 0) * 0.6
 
 
@@ -207,7 +207,7 @@ func _wander_near(c: Vector2, r: float) -> Vector2:
 	if a.global_position.distance_to(wander_target) > 3.0 and wander_target.distance_to(c) <= r + 4.0:
 		return wander_target
 	for i in 8:
-		var p: Vector2 = c + Vector2.from_angle(eco.rng_wander.randf_range(-PI, PI)) * eco.rng_wander.randf_range(0.0, r)
+		var p: Vector2 = c + Vector2.from_angle(a.ai_rng.randf_range(-PI, PI)) * a.ai_rng.randf_range(0.0, r)
 		if TerrainQuery.is_water(p) and TerrainQuery.in_bounds(p, 4):
 			return p
 	return c
@@ -256,7 +256,7 @@ func tick(dt: float) -> void:
 		_:
 			wander_timer -= dt
 			if wander_timer <= 0.0:
-				wander_timer = eco.rng_wander.randf_range(0.8, 1.6)
+				wander_timer = a.ai_rng.randf_range(0.8, 1.6)
 				wander_target = _goal_point()
 			var s = brain.target
 			var at_site = s is HabitatMap.Site and a.global_position.distance_to(s.pos) <= s.radius
@@ -306,7 +306,7 @@ func _stay_in_water() -> void:
 		return
 	# keep a margin from the bank: look ahead along the bend (tile edges are stair-stepped)
 	var p1 = a.global_position + v.normalized() * (a.radius + 10.0)
-	var m = absf(TerrainQuery.lateral(p1)) - (cfg.shallow_half_width - 12.0)
+	var m = absf(TerrainQuery.lateral(p1)) - (TerrainQuery.wet_half(p1.y) - 12.0)
 	if m > 0.0:
 		var inward = (Vector2(TerrainQuery.center_x(p1.y), p1.y) - a.global_position).normalized()
 		var k = clampf(m / 8.0, 0.4, 1.0)

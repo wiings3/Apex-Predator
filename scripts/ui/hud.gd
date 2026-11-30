@@ -133,7 +133,7 @@ func _process(delta: float) -> void:
 		l_xp.text = "APEX %d" % g.xp
 	else:
 		l_xp.text = "%s %d/%d" % [g.stage().stage_name, g.xp, g.next_threshold()]
-	var secs = int(floor(eco.sim_time))
+	var secs = int(floor(eco.player_time()))
 	l_timer.text = "%02d:%02d" % [secs / 60, secs % 60]
 	# Controls are not shown permanently; available from the pause menu toggle.
 	l_controls.visible = show_controls_pref
@@ -176,7 +176,7 @@ func _process(delta: float) -> void:
 	var show_boss = b != null and b.alive and p.global_position.distance_to(b.global_position) <= eco.cfg.boss_bar_range
 	l_boss.visible = show_boss
 	# territory message
-	var in_terr = p.global_position.distance_to(eco.cfg.boss_home) <= eco.cfg.boss_territory_hint_radius
+	var in_terr = p.global_position.distance_to(eco.boss.home if eco.boss else eco.cfg.boss_home) <= eco.cfg.boss_territory_hint_radius
 	if in_terr and not was_in_territory:
 		territory_time = 2.0
 	was_in_territory = in_terr

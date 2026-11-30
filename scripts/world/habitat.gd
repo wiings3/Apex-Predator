@@ -84,7 +84,7 @@ func _add(kind: StringName, pos: Vector2, radius: float, side: int, zone: int) -
 ## Inland offset from the shoreline (outer shallow edge) on the given bank.
 func _bank_point(y: float, side: int, inland: float) -> Vector2:
 	var bal: BalanceConfig = eco.cfg
-	var x = TerrainQuery.center_x(y) + side * (bal.shallow_half_width + inland)
+	var x = TerrainQuery.center_x(y) + side * (TerrainQuery.wet_half(y) + inland)
 	return Vector2(x, y)
 
 
@@ -136,11 +136,51 @@ func build(rng: RandomNumberGenerator) -> void:
 	validate()
 
 
+## Generated world (Procedural World Spec 4): sites, stocks, territories and gates come
+## from the validated layout; the same data drives AI, resources and the debug view.
+func build_from_layout(L: WorldLayout) -> void:
+	segments = L.band_y0.size()
+	var gi = 0
+	var ai = 0
+	for d in L.sites:
+		var s = _add(d.kind, d.pos, d.radius, d.side, d.band)
+		s.set_meta("sid", d.id)
+		match d.kind:
+			&"grass":
+				s.cap = cfg.grass_capacity
+				s.regen = cfg.grass_regen
+				s.stock = L.grass_stock[gi]
+				gi += 1
+			&"aquatic":
+				s.cap = cfg.aquatic_capacity
+				s.regen = cfg.aquatic_regen
+				s.stock = L.aquatic_stock[ai]
+				ai += 1
+			&"drink":
+				for i in cfg.drink_slots:
+					var off = (i - (cfg.drink_slots - 1) * 0.5) * cfg.drink_slot_spacing
+					s.slot_pos.append(TerrainQuery.shore_drink_point(d.pos.y + off, float(d.side)))
+					s.slot_holder.append(null)
+					s.slot_since.append(0.0)
+	for p in L.territory_sites:
+		territory_sites.append(p)
+	for gd in L.gates:
+		var g = Gate.new()
+		g.id = gates.size()
+		g.name = gd["name"]
+		g.pos = gd["pos"]
+		g.inward = gd["inward"]
+		g.water = gd["water"]
+		g.side = gd["side"]
+		gates.append(g)
+	validate()
+
+
 func _snap_land(p: Vector2, side: int) -> Vector2:
 	var bal: BalanceConfig = eco.cfg
 	p = TerrainQuery.clamp_to_world(p, 40.0)
 	for i in 20:
-		if TerrainQuery.at(p) == TerrainQuery.LAND and absf(TerrainQuery.lateral(p)) >= bal.shallow_half_width + cfg.grass_shore_min:
+		if TerrainQuery.at(p) == TerrainQuery.LAND and absf(TerrainQuery.lateral(p)) >= TerrainQuery.wet_half(p.y) + cfg.grass_shore_min:
 			return p
 		p.x += side * 4.0
 	return p

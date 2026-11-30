@@ -13,6 +13,7 @@ signal meal_eaten(eater: Animal, carcass_species: StringName)
 signal grapple_event(kind: StringName)
 signal cue(kind: StringName, pos: Vector2)
 
+const TICK := 1.0 / 60.0
 const SCN_CROC := preload("res://scenes/animals/crocodile.tscn")
 const SCN_FISH := preload("res://scenes/animals/fish.tscn")
 const SCN_GAZELLE := preload("res://scenes/animals/gazelle.tscn")
@@ -33,6 +34,12 @@ const NPC_TEX := [preload("res://art/croc_juvenile.png"), preload("res://art/cro
 
 var rng := RandomNumberGenerator.new()
 var seed_value: int = 0
+var seed_text: String = "0"          # canonical decimal seed (Procedural World Spec 2.1)
+var stream_version: int = 1
+var layout: WorldLayout = null       # generated world (null on the authored test fixture)
+var rng_adapt := RandomNumberGenerator.new()
+var arrival_tick: int = -1           # tick at which the player entered (-1: not yet / fixture)
+var arrival_time: float = 0.0        # world time of arrival; player time = sim_time - arrival_time
 var sim_time: float = 0.0
 var tick_count: int = 0
 var next_id: int = 1
@@ -133,6 +140,12 @@ func start_run(p_seed: int = -1, populate: bool = true, p_observer: bool = false
 		r.randomize()
 		p_seed = r.randi() & 0x7fffffff
 	seed_value = p_seed
+	seed_text = str(p_seed)
+	stream_version = 1
+	layout = null
+	arrival_tick = 0
+	arrival_time = 0.0
+	rng_adapt.seed = WorldSeed.stream(seed_text, stream_version, "adaptations")
 	rng.seed = p_seed
 	rng.state = 0
 	rng.seed = p_seed
@@ -143,6 +156,7 @@ func start_run(p_seed: int = -1, populate: bool = true, p_observer: bool = false
 	rng_mig.seed = hash([p_seed, "mig"])
 	observer = p_observer
 	telemetry = EcologyTelemetry.new(self, eco_cfg.event_ring)
+	telemetry.emitted.connect(_on_sim_event)
 	traces = TraceManager.new(self, pres_cfg)
 	if presentation_enabled:
 		presentation = EcoPresentation.new()
@@ -169,6 +183,171 @@ func start_run(p_seed: int = -1, populate: bool = true, p_observer: bool = false
 	running = true
 
 
+# ================================================================ generated worlds (Procedural World Spec)
+## Build a player-absent world from a validated layout. The run then advances only
+## through step() (WarmupController) until insert_player().
+func start_generated(L: WorldLayout, populate: bool = true) -> void:
+	_ensure_layers()
+	if eco_cfg == null:
+		eco_cfg = EcologyConfig.new()
+	TerrainQuery.setup_layout(cfg, L)
+	CombatResolver.cfg = cfg
+	Perception.cfg = cfg
+	EcoMemory.cfg = eco_cfg
+	EcoSense.cfg = eco_cfg
+	layout = L
+	seed_text = L.seed_text
+	seed_value = WorldSeed.to_int(L.seed_text)
+	stream_version = L.generation_version
+	var att = L.world_attempt
+	rng = WorldSeed.rng(seed_text, stream_version, "population_live", att)
+	rng_traits = WorldSeed.rng(seed_text, stream_version, "traits", att)
+	rng_wander = WorldSeed.rng(seed_text, stream_version, "wander", att)
+	rng_res = WorldSeed.rng(seed_text, stream_version, "resources_live", att)
+	rng_mig = WorldSeed.rng(seed_text, stream_version, "migration", att)
+	rng_adapt = WorldSeed.rng(seed_text, stream_version, "adaptations", att)
+	observer = false
+	arrival_tick = -1
+	arrival_time = 0.0
+	telemetry = EcologyTelemetry.new(self, eco_cfg.event_ring)
+	telemetry.emitted.connect(_on_sim_event)
+	traces = TraceManager.new(self, pres_cfg)
+	spatial = SpatialHash.new()
+	habitat = HabitatMap.new(self, eco_cfg)
+	habitat.build_from_layout(L)
+	territory = TerritoryManager.new(self)
+	migration = MigrationManager.new(self, eco_cfg)
+	grapples = GrappleController.new(self)
+	player = null
+	if populate:
+		_populate_generated(L)
+	spatial.rebuild(animals)
+	telemetry.event("run_start", {"seed": seed_text, "profile": String(L.profile), "attempt": att, "generated": true})
+	var river = get_node_or_null("River")
+	if river and river.has_method("rebuild"):
+		river.boss_home = L.boss_home
+		river.sandbanks = L.sandbanks
+		river.rebuild()
+	running = false
+
+
+## Starting community (spec 5): counts from the existing population settings, positions
+## from the generated plan; no player, no player-distance rules.
+func _populate_generated(L: WorldLayout) -> void:
+	boss = spawn_croc(boss_profile, L.boss_home, L.boss_home, rng.randf_range(-PI, PI))
+	for h in L.rival_homes:
+		spawn_croc(rival_profile, h, h, rng.randf_range(-PI, PI), true, 2, eco_cfg.initial_rival_xp)
+	var school = 0
+	for fs in L.fish_schools:
+		var anchor: Vector2 = fs["anchor"]
+		for i in 4:
+			for attempt in 40:
+				var p = anchor + Vector2(rng.randf_range(-30, 30), rng.randf_range(-25, 25))
+				if TerrainQuery.at(p) == TerrainQuery.DEEP and _far_enough(p, 8.0):
+					spawn_fish(p, school, anchor)
+					break
+		school += 1
+	var gi = {"gazelle": 0, "zebra": 0}
+	for h in L.herds:
+		var kind = StringName(h["species"])
+		var target = cfg.gazelle_target if kind == &"gazelle" else cfg.zebra_target
+		var nh = L.herds.filter(func(x): return x["species"] == h["species"]).size()
+		var per = target / maxi(1, nh)
+		var c: Vector2 = h["center"]
+		for i in per:
+			for attempt in 60:
+				var p: Vector2 = c + Vector2(rng.randf_range(-36, 36), rng.randf_range(-36, 36))
+				if TerrainQuery.at(p) == TerrainQuery.LAND and TerrainQuery.in_bounds(p, 8) and absf(TerrainQuery.lateral(p)) > TerrainQuery.wet_half(p.y) + 12.0 \
+						and signf(TerrainQuery.lateral(p)) == float(h["side"]) and _far_enough(p, 8.0):
+					spawn_herbivore(kind, p, gi[h["species"]], h["home"])
+					break
+		gi[h["species"]] += 1
+
+
+## Player arrival (spec 7): a juvenile at normal starting stats enters an existing world.
+## Nothing else is touched; the presentation layer attaches without replaying history.
+func insert_player(pos: Vector2, facing: float) -> void:
+	_spawn_player(pos, facing)
+	arrival_tick = tick_count
+	arrival_time = sim_time
+	spatial.rebuild(animals)
+	telemetry.event("player_arrived", {"id": player.entity_id, "world_t": snappedf(sim_time, 0.01), "player_t": 0.0,
+		"x": int(pos.x), "y": int(pos.y)})
+	attach_presentation()
+
+
+func attach_presentation() -> void:
+	if presentation_enabled and presentation == null:
+		presentation = EcoPresentation.new()
+		presentation.name = "Presentation"
+		add_child(presentation)
+		presentation.setup(self)
+	for a in animals:
+		a.update_visual()
+
+
+## Canonical simulation state digest (Procedural World Spec 6.3): stable IDs, quantized
+## numbers (positions 0.01 px, stats/resources 0.001); no node IDs, no cosmetic state.
+func state_rows() -> Array:
+	var rows: Array = []
+	var q2 = func(v: float) -> int: return int(round(v * 100.0))
+	var q3 = func(v: float) -> int: return int(round(v * 1000.0))
+	rows.append(["t", tick_count, next_id, next_event_id_safe()])
+	var list = animals.duplicate()
+	list.sort_custom(func(a, b): return a.entity_id < b.entity_id)
+	for a in list:
+		rows.append(["a", a.entity_id, String(a.species), a.alive, q2.call(a.global_position.x), q2.call(a.global_position.y),
+			q2.call(a.velocity.x), q2.call(a.velocity.y), q3.call(a.facing), q3.call(a.hp), q3.call(a.max_hp), q3.call(a.stamina),
+			q3.call(a.hunger), q3.call(a.thirst), q3.call(a.fatigue), q3.call(a.fear), a.group.id if a.group else 0,
+			int(a.act) if a is Crocodile else -1, a.npc_stage if a is Crocodile else -1, a.npc_xp if a is Crocodile else -1,
+			a.grapple != null, a.injured_flag, String(a.activity)])
+	for st in habitat.sites:
+		rows.append(["s", st.id, q3.call(st.stock), st.slot_holder.map(func(h): return h.entity_id if h and is_instance_valid(h) else 0)])
+	var cl = carcasses.duplicate()
+	cl.sort_custom(func(a, b): return a.death_id < b.death_id)
+	for c in cl:
+		rows.append(["c", c.death_id, c.portions_left, c.portions_eaten, c.portions_decayed, q2.call(c.global_position.x), q2.call(c.global_position.y)])
+	var ck = territory.claims.keys()
+	ck.sort()
+	for id in ck:
+		rows.append(["claim", id, q2.call(territory.claims[id]["pos"].x), q2.call(territory.claims[id]["pos"].y)])
+	var gk = groups.keys()
+	gk.sort()
+	for id in gk:
+		var g = groups[id]
+		rows.append(["g", id, g.leader.entity_id if g.leader and is_instance_valid(g.leader) else 0, g.members.map(func(m): return m.entity_id)])
+	var bk = migration.budgets.keys()
+	bk.sort()
+	for k in bk:
+		rows.append(["b", k, q3.call(migration.budgets[k]), migration.reserved(k)])
+	rows.append(["tr", traces.total()])
+	return rows
+
+
+func next_event_id_safe() -> int:
+	return telemetry.next_event_id if telemetry else 0
+
+
+func state_digest() -> String:
+	return var_to_str(state_rows()).sha256_text().substr(0, 16)
+
+
+func event_digest() -> String:
+	return "%016x" % (telemetry.ev_digest & 0xFFFFFFFFFFFF) if telemetry else ""
+
+
+func player_time() -> float:
+	return maxf(0.0, sim_time - arrival_time) if arrival_tick >= 0 else 0.0
+
+
+## Physical evidence that belongs to the simulation, not the presentation layer:
+## disturbance marks from lunges and depleted remains (Experience Addendum 7).
+func _on_sim_event(raw: Dictionary) -> void:
+	match String(raw.get("kind", "")):
+		"lunge":
+			traces.on_disturbance(Vector2(float(raw.get("x", 0)), float(raw.get("y", 0))), int(raw["ev"]))
+
+
 # ================================================================ spawning
 func _new_id() -> int:
 	var i = next_id
@@ -176,15 +355,15 @@ func _new_id() -> int:
 	return i
 
 
-func _spawn_player() -> void:
+func _spawn_player(pos: Vector2 = Vector2.INF, facing: float = PI * 0.5) -> void:
 	player = SCN_CROC.instantiate()
 	player.is_player = true
 	player.name = "Player"
 	entities_layer.add_child(player)
-	player.global_position = cfg.player_start
+	player.global_position = cfg.player_start if pos == Vector2.INF else pos
 	player.init_animal(self, _new_id(), null)
-	player.facing = PI * 0.5
-	adaptations = AdaptationController.new(adaptation_pool, rng)
+	player.facing = facing
+	adaptations = AdaptationController.new(adaptation_pool, rng_adapt)
 	growth = GrowthController.new(player, growth_stages, adaptations, cfg.adaptation_milestones)
 	growth.stage_changed.connect(_on_player_stage)
 	_apply_player_texture()
@@ -246,9 +425,9 @@ func _spawn_fish_in(pos: Vector2, g: SocialGroup, anchor: Vector2) -> Animal:
 	return f
 
 
-func spawn_herbivore(kind: StringName, pos: Vector2, group: int) -> Animal:
+func spawn_herbivore(kind: StringName, pos: Vector2, group: int, p_home: Vector2 = Vector2.INF) -> Animal:
 	var homes = cfg.gazelle_homes if kind == &"gazelle" else cfg.zebra_homes
-	var home: Vector2 = homes[clampi(group, 0, homes.size() - 1)]
+	var home: Vector2 = homes[clampi(group, 0, homes.size() - 1)] if p_home == Vector2.INF else p_home
 	if signf(TerrainQuery.lateral(home)) != signf(TerrainQuery.lateral(pos)):
 		home = pos
 	var g = _group_for_index(kind, group, home)
@@ -477,7 +656,7 @@ func living_count(kind: StringName) -> int:
 
 func camera_rect() -> Rect2:
 	var half = Vector2(320, 180)
-	var c = player.global_position if player and not observer else cfg.player_start
+	var c = player.global_position if player and not observer else (layout.boss_home if layout else cfg.player_start)
 	c.x = clampf(c.x, half.x, cfg.world_size.x - half.x)
 	c.y = clampf(c.y, half.y, cfg.world_size.y - half.y)
 	return Rect2(c - half, half * 2.0)
@@ -499,8 +678,13 @@ func _physics_process(dt: float) -> void:
 func step(dt: float) -> void:
 	if frozen:
 		return
-	sim_time += dt
 	tick_count += 1
+	# world time derives from the integer tick index at the fixed 60 Hz step
+	# (Procedural World Spec 6.1); other step sizes (tools) accumulate.
+	if dt == TICK:
+		sim_time = float(tick_count) * TICK
+	else:
+		sim_time += dt
 	spatial.rebuild(animals)
 	# 1. controllers: perception/decisions at 5 Hz staggered by ID; intents every tick
 	for a in animals:
@@ -536,7 +720,7 @@ func step(dt: float) -> void:
 	# 8. purge dead / departed
 	_purge_dead()
 	# 9. end-of-tick resolution: defeat beats victory (observer tests never freeze)
-	if not observer:
+	if not observer and player != null:
 		if player_dead:
 			frozen = true
 			player_died.emit()
@@ -808,7 +992,9 @@ func _remove_carcass(cc) -> void:
 	carcasses.erase(cc)
 	carcass_ledgers.append([cc.portions_total, cc.portions_eaten, cc.portions_decayed, cc.portions_left])
 	if telemetry:
-		telemetry.event("corpse_removed", {"body": cc.death_id, "eaten": cc.portions_eaten, "decayed": cc.portions_decayed, "left": cc.portions_left}, cc.cause_event)
+		var ev = telemetry.event("corpse_removed", {"body": cc.death_id, "eaten": cc.portions_eaten, "decayed": cc.portions_decayed, "left": cc.portions_left}, cc.cause_event)
+		if traces:
+			traces.on_remains(cc.global_position, ev)
 	if is_instance_valid(cc):
 		cc.queue_free()
 

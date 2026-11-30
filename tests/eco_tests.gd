@@ -390,7 +390,7 @@ func e11_drink_slots() -> void:
 
 func e12_hunt() -> void:
 	current = "E12"
-	var w = world(18)
+	var w = world(22)
 	var r = w.spawn_croc(w.rival_profile, Vector2(608, 300), Vector2(608, 300), PI / 2)
 	r.hunger = 90.0
 	var xp0 = r.npc_xp

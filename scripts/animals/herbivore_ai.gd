@@ -220,7 +220,7 @@ func _on_new_intent() -> void:
 
 func _point_in(s) -> Vector2:
 	for i in 8:
-		var p = s.pos + Vector2.from_angle(eco.rng_wander.randf_range(-PI, PI)) * eco.rng_wander.randf_range(0.0, s.radius * 0.7)
+		var p = s.pos + Vector2.from_angle(a.ai_rng.randf_range(-PI, PI)) * a.ai_rng.randf_range(0.0, s.radius * 0.7)
 		if TerrainQuery.at(p) == TerrainQuery.LAND and TerrainQuery.in_bounds(p, 6):
 			return p
 	return s.pos
@@ -230,17 +230,17 @@ func _pick_explore() -> Vector2:
 	# thirsty with no usable water known: explore toward the river on this bank
 	var toward_river = a.thirst > ec.need_eligible
 	for i in 12:
-		var ang = eco.rng_wander.randf_range(-PI, PI)
+		var ang = a.ai_rng.randf_range(-PI, PI)
 		if toward_river and i < 8:
-			ang = Vector2(-side, 0).angle() + eco.rng_wander.randf_range(-0.9, 0.9)
+			ang = Vector2(-side, 0).angle() + a.ai_rng.randf_range(-0.9, 0.9)
 		# followers wander around the herd, not away from it
 		var base = a.global_position
 		var g = a.group
 		if g and g.leader != a and not toward_river and a.global_position.distance_to(g.center) < 200.0:
 			base = g.center
-		var p = base + Vector2.from_angle(ang) * eco.rng_wander.randf_range(40.0 if base == a.global_position else 10.0, 150.0 if base == a.global_position else 50.0)
+		var p = base + Vector2.from_angle(ang) * a.ai_rng.randf_range(40.0 if base == a.global_position else 10.0, 150.0 if base == a.global_position else 50.0)
 		if TerrainQuery.at(p) == TerrainQuery.LAND and TerrainQuery.in_bounds(p, 12) \
-				and signf(TerrainQuery.lateral(p)) == side and absf(TerrainQuery.lateral(p)) > cfg.shallow_half_width + 30.0:
+				and signf(TerrainQuery.lateral(p)) == side and absf(TerrainQuery.lateral(p)) > TerrainQuery.wet_half(p.y) + 30.0:
 			return p
 	return home
 
@@ -290,8 +290,8 @@ func _move_to(p: Vector2, speed: float, arrive: float = 3.0) -> bool:
 	# keep routine land routes on this bank: steer away from the river unless the
 	# destination itself is at the shore (drinking)
 	var ahead = a.global_position + dir * 14.0
-	var shore_goal = absf(TerrainQuery.lateral(p)) <= cfg.shallow_half_width + 4.0
-	if not shore_goal and absf(TerrainQuery.lateral(ahead)) < cfg.shallow_half_width + 6.0:
+	var shore_goal = absf(TerrainQuery.lateral(p)) <= TerrainQuery.wet_half(p.y) + 4.0
+	if not shore_goal and absf(TerrainQuery.lateral(ahead)) < TerrainQuery.wet_half(ahead.y) + 6.0:
 		dir = (dir + Vector2(signf(TerrainQuery.lateral(a.global_position)), 0.0) * 1.2).normalized()
 	a.desired_velocity = dir * speed
 	a.desired_facing = dir.angle()
@@ -349,7 +349,7 @@ func tick(dt: float) -> void:
 				travelling = true
 				if _move_to(graze_target, travel, 6.0) or a.global_position.distance_to(s.pos) <= s.radius * 0.8:
 					state = S.GRAZE
-					graze_wait = eco.rng_wander.randf_range(0.6, 1.4)
+					graze_wait = a.ai_rng.randf_range(0.6, 1.4)
 			else:
 				a.activity = &"graze"
 				a.activity_site = s
@@ -362,7 +362,7 @@ func tick(dt: float) -> void:
 					graze_wait -= dt
 					a.desired_velocity = Vector2.ZERO
 				elif _move_to(graze_target, walk * 0.6, 2.0):
-					graze_wait = eco.rng_wander.randf_range(0.8, 2.0)
+					graze_wait = a.ai_rng.randf_range(0.8, 2.0)
 					graze_target = _point_in(s)
 		S.SEEK_WATER, S.WAIT_SLOT:
 			var s = brain.target

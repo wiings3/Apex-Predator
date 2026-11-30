@@ -67,7 +67,7 @@ func _init(p_croc: Crocodile, p_home: Vector2, p_claim: bool = true) -> void:
 	has_claim = p_claim
 	home_radius = c.profile.home_radius
 	patrol_target = c.global_position
-	duel_side = 1.0 if eco.rng.randf() < 0.5 else -1.0
+	duel_side = 1.0 if c.ai_rng.randf() < 0.5 else -1.0
 	c.damaged.connect(_on_damaged)
 
 
@@ -124,7 +124,7 @@ func _dist_home(p: Vector2) -> float:
 
 
 func _inland(p: Vector2) -> float:
-	return maxf(0.0, absf(TerrainQuery.lateral(p)) - cfg.shallow_half_width)
+	return maxf(0.0, absf(TerrainQuery.lateral(p)) - TerrainQuery.wet_half(p.y))
 
 
 func _within_limits(p: Vector2) -> bool:
@@ -183,7 +183,7 @@ func _angle_to(p: Vector2) -> float:
 
 func _pick_patrol() -> void:
 	for i in 12:
-		var p: Vector2 = home + Vector2.from_angle(eco.rng_wander.randf_range(-PI, PI)) * eco.rng_wander.randf_range(0.0, home_radius)
+		var p: Vector2 = home + Vector2.from_angle(c.ai_rng.randf_range(-PI, PI)) * c.ai_rng.randf_range(0.0, home_radius)
 		if TerrainQuery.is_water(p):
 			patrol_target = p
 			return
@@ -479,8 +479,8 @@ func _start_flee(threat_p: Vector2) -> void:
 	if away == Vector2.ZERO:
 		away = Vector2.DOWN
 	for i in 16:
-		var ang = away.angle() + eco.rng_wander.randf_range(-1.0, 1.0)
-		var p: Vector2 = c.global_position + Vector2.from_angle(ang) * eco.rng_wander.randf_range(90.0, 140.0)
+		var ang = away.angle() + c.ai_rng.randf_range(-1.0, 1.0)
+		var p: Vector2 = c.global_position + Vector2.from_angle(ang) * c.ai_rng.randf_range(90.0, 140.0)
 		if TerrainQuery.is_water(p) and TerrainQuery.in_bounds(p, 10):
 			flee_point = p
 			return
@@ -670,7 +670,7 @@ func tick(dt: float) -> void:
 func _tick_patrol(dt: float) -> void:
 	patrol_timer -= dt
 	if patrol_timer <= 0.0:
-		patrol_timer = eco.rng_wander.randf_range(3.0, 6.0)
+		patrol_timer = c.ai_rng.randf_range(3.0, 6.0)
 		_pick_patrol()
 	if c.global_position.distance_to(patrol_target) < 6.0:
 		return
@@ -753,7 +753,7 @@ func _tick_stalk(dt: float) -> void:
 	if target.is_herbivore() and TerrainQuery.at(tp) == TerrainQuery.LAND:
 		# water-side approach; wait in ambush up to 8 s if the prey stays inland
 		var lat = TerrainQuery.lateral(tp)
-		var shore = Vector2(TerrainQuery.center_x(tp.y) + signf(lat) * (cfg.shallow_half_width - 4.0), tp.y)
+		var shore = Vector2(TerrainQuery.center_x(tp.y) + signf(lat) * (TerrainQuery.wet_half(tp.y) - 4.0), tp.y)
 		if c.global_position.distance_to(shore) > 6.0 and d > 30.0:
 			_move_toward(shore, spd)
 		elif d > 30.0 + target.radius:

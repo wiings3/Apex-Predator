@@ -47,11 +47,13 @@ func _ready() -> void:
 
 func open(victory: bool, eco) -> void:
 	l_title.text = "APEX DOMINANCE" if victory else "YOUR RUN ENDED"
-	var secs = int(floor(eco.sim_time))
+	var secs = int(floor(eco.player_time()))
+	var wsecs = int(floor(eco.sim_time))
 	var g = eco.growth
 	var pc: Dictionary = eco.player_consumed
 	var rows = []
 	rows.append(["Survived", "%02d:%02d" % [secs / 60, secs % 60]])
+	rows.append(["World age", "%02d:%02d" % [wsecs / 60, wsecs % 60]])
 	rows.append(["Stage", g.stage().stage_name])
 	rows.append(["Total XP", str(g.xp)])
 	rows.append(["Fish eaten", str(pc.get("fish", 0))])
@@ -61,7 +63,7 @@ func open(victory: bool, eco) -> void:
 	rows.append(["Prey killed", str(eco.player_kills)])
 	rows.append(["Dominant croc", "DEFEATED" if victory else ("alive, HP %d/%d" % [roundi(eco.boss.hp), roundi(eco.boss.max_hp)] if eco.boss else "-")])
 	var ad = eco.adaptations.names()
-	rows.append(["Seed", str(eco.seed_value)])
+	rows.append(["Seed", eco.seed_text])
 	if not victory:
 		rows.append(["Death cause", eco.death_cause])
 	rows.append(["Adaptations", ", ".join(ad) if ad.size() > 0 else "none"])

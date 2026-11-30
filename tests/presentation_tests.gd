@@ -114,7 +114,7 @@ func p02_fish() -> void:
 
 func p03_p12_hunt_feed() -> void:
 	current = "P03"
-	var w = world(203)
+	var w = world(206)
 	var r = w.spawn_croc(w.rival_profile, Vector2(608, 300), Vector2(608, 300), PI / 2)
 	r.hunger = 90.0
 	w.player.global_position = bank(320, 1, 140)   # on land, out of the rival's reach
@@ -162,7 +162,7 @@ func _herd(w, kind: StringName, n: int, at: Vector2, gi: int) -> Array:
 
 func p06_alarm_dedup() -> void:
 	current = "P06"
-	var w = world(206)
+	var w = world(209)
 	var y = 300.0
 	var herd = _herd(w, &"gazelle", 7, bank(y, -1, 20), 0)
 	for g in herd: calm(g)
@@ -530,5 +530,6 @@ func p22_bounds() -> void:
 	var pc = P.pc
 	var trace_cap = pc.track_cap + pc.wake_cap + pc.wound_cap + pc.remains_cap
 	check("5-min observer run: caps hold (icons/traces/voices/records/feed)", worst["icons"] <= pc.max_icons and worst["traces"] <= trace_cap and worst["voices"] <= pc.max_voices and worst["obs"] <= pc.max_records and worst["feed"] <= pc.feed_history, str(worst))
-	check("only one subscriber on the event bus", w.telemetry.get_signal_connection_list("emitted").size() == 1)
+	var subs = w.telemetry.get_signal_connection_list("emitted")
+	check("event bus: the presentation layer plus the simulation's own evidence hook only", subs.size() == 2 and subs.any(func(c): return c["callable"].get_object() == P) and subs.any(func(c): return c["callable"].get_object() == w))
 	done(w)

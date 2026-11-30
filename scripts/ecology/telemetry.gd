@@ -15,6 +15,16 @@ var stream: FileAccess = null
 ## committed event after it is logged and must never write back into the simulation.
 signal emitted(e: Dictionary)
 var snap_stream: FileAccess = null
+# Developer chronicle (Procedural World Spec 6.4): major world-history events for the
+# whole run, bounded (oldest evicted), plus a rolling digest of every committed event
+# for reproducibility checks. Not visible to the player.
+const CHRONICLE_KINDS := ["kill", "injured", "growth", "territory_claim", "territory_lost", "contest", "relocate",
+	"spawn", "depart", "group_change", "migration_start", "corpse_claim", "player_arrived", "run_start"]
+var chronicle: Array = []
+var chronicle_cap: int = 2048
+var chronicle_evicted: int = 0
+var digest_events: bool = true
+var ev_digest: int = 0
 
 
 func _init(p_eco, p_ring: int) -> void:
@@ -47,6 +57,13 @@ func event(kind: String, data: Dictionary = {}, cause: int = 0) -> int:
 		if events.size() > ring_size:
 			events.pop_front()
 	count("ev_" + kind)
+	if digest_events:
+		ev_digest = hash([ev_digest, var_to_str(e)])
+	if CHRONICLE_KINDS.has(kind):
+		chronicle.append(e)
+		if chronicle.size() > chronicle_cap:
+			chronicle.pop_front()
+			chronicle_evicted += 1
 	if stream:
 		stream.store_line(JSON.stringify(e))
 	emitted.emit(e)
