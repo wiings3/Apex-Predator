@@ -79,8 +79,23 @@ func _run() -> void:
 	var tiles_changed = 0
 	var got_events = []
 	nw.event_committed.connect(func(e): got_events.append(e))
+	var wet_hunt = 0
+	var deep_rest = 0
+	var samples = 0
 	for d in days:
-		nw.advance(cfg.ticks_per_day)
+		for k in cfg.ticks_per_day / 4:
+			nw.advance(4)
+			for s2 in sim.n:
+				if sim.a_alive[s2] == 0:
+					continue
+				var hab = sim.p_hab[sim.a_sp[s2]]
+				var wt = land.water[sim._tile(sim.a_x[s2], sim.a_y[s2])]
+				var st = sim.a_state[s2]
+				samples += 1
+				if hab == NatureSim.HB.LAND and wt > 0 and (st == NatureSim.ST.HUNT or st == NatureSim.ST.STALK):
+					wet_hunt += 1
+				if (hab == NatureSim.HB.LAND or hab == NatureSim.HB.AIR) and wt == 2 and (st == NatureSim.ST.REST or st == NatureSim.ST.DRINK or st == NatureSim.ST.GRAZE):
+					deep_rest += 1
 		tiles_changed += nw.refresh_terrain()
 		var si = land.season_index()
 		wet_by_season[si] = maxi(int(wet_by_season.get(si, 0)), land.wet_count())
@@ -91,6 +106,8 @@ func _run() -> void:
 			deaths[NatureSim.CAUSE_WORD[e["cause"]]] = int(deaths.get(NatureSim.CAUSE_WORD[e["cause"]], 0)) + 1
 		elif e["kind"] == "birth":
 			births += 1
+	check("land hunters never hunt in water", wet_hunt == 0, "%d of %d samples" % [wet_hunt, samples])
+	check("no land animal or bird rests, drinks or grazes in deep water", deep_rest == 0, "%d of %d samples" % [deep_rest, samples])
 	check("births happen", births > 0, "%d litters" % births)
 	check("deaths happen with recorded causes", deaths.size() >= 2, str(deaths))
 	check("the landscape changes on its own (water, vegetation)", tiles_changed > 0, "%d tile class changes" % tiles_changed)

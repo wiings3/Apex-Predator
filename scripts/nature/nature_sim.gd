@@ -557,6 +557,15 @@ func _think(s: int) -> void:
 				g_moved[a_group[s]] = day_f()
 			var txt = "%s led a herd of %d into %s" % [name_of(a_id[s]), gn, land.regions[rg]["name"]] if gn > 1 else "%s entered %s" % [name_of(a_id[s]), land.regions[rg]["name"]]
 			_commit("moved", txt, [a_id[s]], big, {"group_n": gn})
+	# land animals only cross deep water, and birds only fly over it: anyone who
+	# finds itself in deep water (a rising river, the end of a crossing) heads for the
+	# nearest ground or shallows before doing anything else
+	if land.water[ti] == 2 and (p_hab[si] == HB.LAND or p_hab[si] == HB.AIR):
+		var st = a_state[s]
+		var moving = st == ST.FLEE or (p_hab[si] == HB.AIR and (st == ST.SOAR or st == ST.TRAVEL or st == ST.HUNT or st == ST.WANDER)) \
+			or (p_hab[si] == HB.LAND and (st == ST.TRAVEL or st == ST.FOLLOW) and a_goal[s] != 0)
+		if not moving and _leave_deep(s):
+			return
 	# fire nearby: everyone runs from it
 	if not land.fires.is_empty() and _fire_near(x, y, 3):
 		_flee_from(s, _fire_center(x, y, 3), 10)
@@ -586,7 +595,7 @@ func _think(s: int) -> void:
 		if Vector2(a_x[m] - x, a_y[m] - y).length() > 1.5:
 			_go(s, a_x[m] + rng.randf_range(-0.8, 0.8), a_y[m] + rng.randf_range(-0.8, 0.8), ST.FOLLOW)
 		else:
-			a_state[s] = ST.REST
+			_rest(s)
 		return
 	# thirst
 	if p_thirst[si] > 0.0 and a_hydr[s] < 0.45:
@@ -739,6 +748,8 @@ func _adjacent_water(x: float, y: float) -> int:
 func _seek_water(s: int, ti: int) -> bool:
 	var x = a_x[s]
 	var y = a_y[s]
+	if land.water[ti] == 2 and (p_hab[a_sp[s]] == HB.LAND or p_hab[a_sp[s]] == HB.AIR):
+		return _leave_deep(s)                     # drink from the edge, not mid-river
 	var j = _adjacent_water(x, y)
 	if j >= 0:
 		a_state[s] = ST.DRINK
@@ -959,6 +970,8 @@ func _scavenge(s: int, r: float) -> bool:
 
 func _hunt(s: int) -> bool:
 	var si = a_sp[s]
+	if p_hab[si] == HB.LAND and land.water[_tile(a_x[s], a_y[s])] > 0:
+		return false                              # get out of the water first
 	var r = p_sense[si]
 	var x = a_x[s]
 	var y = a_y[s]
@@ -1005,7 +1018,8 @@ func _hunt(s: int) -> bool:
 	# pack members join the hunt
 	if p_social[si] == 2 and a_group[s] > 0:
 		for o in _near(x, y, 8.0):
-			if o != s and a_group[o] == a_group[s] and a_state[o] != ST.HUNT and a_state[o] != ST.STALK and not _nursing(o) and a_energy[o] < 0.9:
+			if o != s and a_group[o] == a_group[s] and a_state[o] != ST.HUNT and a_state[o] != ST.STALK and not _nursing(o) and a_energy[o] < 0.9 \
+					and land.water[_tile(a_x[o], a_y[o])] == 0:
 				a_state[o] = ST.STALK
 				a_tgt[o] = a_id[best]
 				a_timer[o] = 80
@@ -1022,12 +1036,17 @@ func _reachable_prey(s: int, o: int) -> bool:
 			return land.water[oi] > 0 or land.near_d[oi] <= 1
 		"catfish":
 			return land.water[oi] > 0
-		"heron", "fisheagle":
+		"heron":
+			return land.water[oi] < 2                 # wades and strikes in the shallows only
+		"fisheagle":
 			return land.water[oi] < 2 or p_hab[a_sp[o]] == HB.WATER
 		"monitor":
 			return land.near_d[oi] <= 3
 	if p_hab[a_sp[o]] == HB.WATER:
 		return false
+	if p_hab[si] == HB.LAND:
+		# land hunters never chase into rivers or lakes: prey in water is out of reach
+		return land.water[oi] == 0
 	if p_hab[a_sp[o]] == HB.AIR and land.water[oi] > 0:
 		return false
 	return _can_stand(si, oi % land.W, oi / land.W)
@@ -1114,6 +1133,52 @@ func _try_mate(s: int) -> void:
 	_commit("mate", "%s mated with %s" % [name_of(a_id[s]), name_of(a_id[best])], [a_id[s], a_id[best]], false)
 
 
+## Rest where it stands, unless that is deep water (then move to the edge first).
+func _rest(s: int) -> void:
+	var h = p_hab[a_sp[s]]
+	if (h == HB.LAND or h == HB.AIR) and land.water[_tile(a_x[s], a_y[s])] == 2 and _leave_deep(s):
+		return
+	a_state[s] = ST.REST
+
+
+## Head for the nearest tile that is not deep water.
+func _leave_deep(s: int) -> bool:
+	var best = _nearest_not_deep(int(a_x[s]), int(a_y[s]), 128)
+	if best < 0:
+		return false
+	a_goal[s] = 0
+	_go(s, best % land.W + 0.5, best / land.W + 0.5, ST.SOAR if p_hab[a_sp[s]] == HB.AIR else ST.TRAVEL)
+	return true
+
+
+func _nearest_not_deep(x: int, y: int, max_r: int) -> int:
+	for r in range(1, max_r + 1):
+		var best = -1
+		var bd = INF
+		# perimeter of the ring only
+		for k in 8 * r:
+			var dx: int
+			var dy: int
+			var side = k / (2 * r)
+			var t = k % (2 * r) - r
+			match side:
+				0: dx = t; dy = -r
+				1: dx = r; dy = t
+				2: dx = -t; dy = r
+				_: dx = -r; dy = -t
+			if not land.inside(x + dx, y + dy):
+				continue
+			var j = (y + dy) * land.W + x + dx
+			if land.water[j] < 2:
+				var d = float(dx * dx + dy * dy)
+				if d < bd:
+					bd = d
+					best = j
+		if best >= 0:
+			return best
+	return -1
+
+
 ## Parent / offspring or siblings (shared mother or father): animals avoid them as mates.
 func _close_kin(a: int, b: int) -> bool:
 	var ma = r_mother[a]
@@ -1164,7 +1229,7 @@ func _idle(s: int, ti: int) -> void:
 			_go(s, clampf(x + cos(ang) * 18.0, 2, land.W - 3), clampf(y + sin(ang) * 18.0, 2, land.H - 3), ST.SOAR)
 		return
 	if rng.randf() < 0.45:
-		a_state[s] = ST.REST
+		_rest(s)
 		return
 	var cx = x
 	var cy = y
@@ -1182,7 +1247,7 @@ func _idle(s: int, ti: int) -> void:
 		if land.inside(int(px), int(py)) and _can_stand(si, int(px), int(py)):
 			_go(s, px, py, ST.WANDER)
 			return
-	a_state[s] = ST.REST
+	_rest(s)
 
 
 func _elect_leader(gid: int, s: int) -> void:
@@ -1211,7 +1276,7 @@ func _can_stand(si: int, x: int, y: int) -> bool:
 		HB.WATER:
 			return w > 0
 		HB.AIR:
-			return true
+			return w < 2                # birds land on ground or in the shallows
 		HB.AMPHI:
 			return true
 	return w < 2
@@ -1268,6 +1333,10 @@ func _move(s: int, speed: float) -> bool:
 		if st == ST.WANDER or st == ST.TRAVEL or st == ST.FOLLOW or st == ST.FLEE or st == ST.SOAR:
 			a_state[s] = ST.IDLE
 			a_think[s] = mini(a_think[s], 2)
+			# never settle in deep water: keep going to the nearest edge
+			var h = p_hab[a_sp[s]]
+			if (h == HB.LAND or h == HB.AIR) and land.water[_tile(x, y)] == 2:
+				_leave_deep(s)
 		return false
 	var ti = _tile(x, y)
 	var hab = p_hab[si]
@@ -1318,6 +1387,10 @@ func _passable(s: int, si: int, x: float, y: float, nx: float, ny: float, vx: fl
 			return w > 0
 		HB.AIR, HB.AMPHI:
 			return true
+	var st = a_state[s]
+	if st == ST.HUNT or st == ST.STALK:
+		# a land hunter stays on dry ground while hunting
+		return w == 0 or w < land.water[_tile(x, y)]   # only out of the water, never in
 	if w < 2:
 		return true
 	# deep water: only a short crossing (a river), never out into a lake
@@ -1431,7 +1504,7 @@ func _eat_carcass(s: int, dt: float) -> void:
 	c["meat"] = float(c["meat"]) - take
 	a_energy[s] = minf(1.0, a_energy[s] + take / maxf(0.05, meal))
 	if a_energy[s] > 0.97:
-		a_state[s] = ST.REST
+		_rest(s)
 		a_think[s] = p_think[si] * 3
 
 
@@ -1439,8 +1512,12 @@ func _stalk(s: int) -> void:
 	var si = a_sp[s]
 	var ts = slot_of.get(a_tgt[s], -1)
 	if ts < 0 or a_timer[s] <= 0:
-		a_state[s] = ST.REST
+		_rest(s)
 		a_think[s] = p_think[si] * 2
+		return
+	if not _reachable_prey(s, ts) or (p_hab[si] == HB.LAND and land.water[_tile(a_x[s], a_y[s])] > 0):
+		a_state[s] = ST.IDLE
+		a_think[s] = mini(a_think[s], 2)
 		return
 	var d = Vector2(a_x[ts] - a_x[s], a_y[ts] - a_y[s]).length()
 	if d <= 3.5:
@@ -1459,7 +1536,7 @@ func _chase(s: int) -> void:
 	var si = a_sp[s]
 	var ts = slot_of.get(a_tgt[s], -1)
 	if ts < 0 or a_timer[s] <= 0:
-		a_state[s] = ST.REST
+		_rest(s)
 		a_think[s] = p_think[si] * (1 if p_ambush[si] == 1 else 4)   # rest after a failed chase
 		return
 	var d = Vector2(a_x[ts] - a_x[s], a_y[ts] - a_y[s]).length()
@@ -1483,9 +1560,15 @@ func _chase(s: int) -> void:
 	var speed = p_sprint[si] * 0.9
 	if a_rush[s] == 1:
 		speed = maxf(p_sprint[si] * 1.2, p_sprint[a_sp[ts]] * a_gspeed[ts] * 1.35)
+	if not _reachable_prey(s, ts) or (p_hab[si] == HB.LAND and land.water[_tile(a_x[s], a_y[s])] > 0):
+		# the prey reached water (or other ground the hunter can't follow): give up,
+		# whatever the odds were at the start of the rush
+		a_rush[s] = 0
+		a_timer[s] = 0
+		a_state[s] = ST.IDLE
+		a_think[s] = mini(a_think[s], 2)
+		return
 	_move(s, speed)
-	if not _reachable_prey(s, ts) and a_rush[s] == 0:
-		a_timer[s] = mini(a_timer[s], 3)
 
 
 ## Chance that a rush on this prey ends in a kill.
@@ -1623,7 +1706,18 @@ func _die(s: int, cause: int, killer: int) -> void:
 	pop[si] -= 1
 	var m = p_mass[si] * a_gsize[s] * (0.3 if _is_juvenile(s) else 1.0)
 	if m >= 2.0 or cause == C.PREDATION:
-		carc.append({"id": id, "sp": si, "x": a_x[s], "y": a_y[s], "meat": m * 0.6, "mass": m, "day": day_f()})
+		var cx = a_x[s]
+		var cy = a_y[s]
+		var ks = slot_of.get(killer, -1)
+		if ks >= 0 and p_hab[a_sp[ks]] == HB.AIR and land.water[_tile(cx, cy)] == 2:
+			# a bird carries its catch out of deep water to the nearest perch
+			var j = _nearest_not_deep(int(cx), int(cy), 40)
+			if j >= 0:
+				cx = j % land.W + 0.5
+				cy = j / land.W + 0.5
+				a_x[ks] = cx
+				a_y[ks] = cy
+		carc.append({"id": id, "sp": si, "x": cx, "y": cy, "meat": m * 0.6, "mass": m, "day": day_f()})
 	var where = land.region_name(_tile(a_x[s], a_y[s]))
 	var txt: String
 	if cause == C.PREDATION:
