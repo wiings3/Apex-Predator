@@ -44,8 +44,8 @@ When grabbed: **LMB or E** to struggle (0.8 s shared cooldown), WASD sets your e
 
 | Key | Action |
 |---|---|
-| F3 | Debug overlay (seed, sim time, action state, terrain, stats, living counts, carcasses, NPC kills/meals, nearest NPC state, grapple ratio, detection range) |
-| F4 | World debug draw (awareness circles, bite query circle, terrain centre, grapple links) |
+| F3 | Debug overlay (seed, sim time, action state, terrain, stats, living counts, carcasses, NPC kills/meals, nearest NPC state, grapple ratio, detection range, ecology stats, needs/intent/memory of the animal nearest the mouse) |
+| F4 | World debug draw (awareness circles, bite query circle, terrain centre, grapple links, habitat patches, drink slots, gates, territory claims, selected animal's memory and route) |
 | F5 | Add XP up to the next stage threshold (runs the real milestone code) |
 | F6 / F7 / F8 | Spawn gazelle / zebra / fish ahead of the player |
 | F9 | Refill player HP and stamina |
@@ -59,7 +59,11 @@ All headless, from the project root:
 
 ```sh
 godot --headless --editor --quit                 # first time only: import assets
-godot --headless --script res://tests/run_tests.gd          # 135 automated checks (U01-U02, T01-T24 subset)
+godot --headless --script res://tests/run_tests.gd          # 138 automated checks (U01-U02, T01-T24 subset)
+godot --headless --script res://tests/eco_tests.gd          # 88 living-ecosystem checks (E01-E24)
+godot --headless --script res://tests/presentation_tests.gd # 56 experience/readability checks (P01-P22)
+godot --headless --script res://tests/lunge_tests.gd        # player lunge feel checks
+godot --headless --script res://tests/soak.gd -- out 30 101 202   # ecosystem soak: CSV/JSONL/summary per seed
 godot --headless --script res://tests/bot_run.gd -- 1 20 boss   # normal-input bot playthrough, seed 1, max 20 min
 godot --headless --script res://tests/sim_smoke.gd -- park      # 2-minute ecosystem run with the player parked
 xvfb-run godot --rendering-driver opengl3 --script res://tests/visual_capture.gd -- /tmp/shots   # screenshots
@@ -102,6 +106,14 @@ Each run uses a fresh random seed by default (shown on the results panel and in 
 ## Scope
 
 Everything in spec sections 1–12 for the MVP milestone. Nothing from the 12.2 scope lock (no saves, meta-progression, extra species, controller support, etc.).
+
+## Living ecosystem
+
+NPCs have needs (hunger, thirst, fatigue, fear), memory and utility AI. Grass, aquatic food and drinking slots regrow, carcasses are split into portions and decay, rival crocs grow and hold territories, and animals arrive and leave through map-edge gates. See `ECOSYSTEM_TEST_REPORT.md` for the architecture, the deviations and the test results.
+
+## Reading the river
+
+Animals show what they are actually doing through movement and pose (grazing, drinking, resting, fleeing, struggling, limping). Small one-colour symbols mark real moments (`!` alarm, `+` injury, chevrons for a contest or growth). **Tab** opens a short log of what you have seen, and **Q** inspects the animal under the cursor (only what you have observed). Tracks, wakes, wound marks and remains linger for a while. Quiet wildlife sounds and a soft river bed play on their own buses. Cue level, activity log and volumes are in the pause menu. See `EXPERIENCE_REPORT.md`.
 
 ## Known limitations / deviations
 

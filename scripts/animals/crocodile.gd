@@ -43,6 +43,10 @@ var miss_snap: bool = false
 var adaptations = null
 var growth = null
 var home: Vector2 = Vector2.ZERO
+# ordinary NPC growth (Ecosystem Spec 7.3)
+var npc_stage: int = 2
+var npc_xp: int = 0
+var npc_start_xp: int = 0
 
 
 func init_animal(p_eco, p_id: int, p_profile: SpeciesProfile) -> void:
@@ -141,7 +145,15 @@ func request_submerge_toggle() -> bool:
 	return true
 
 
-func request_lunge(target: Animal = null) -> bool:
+## Player lunge-bite flow (playtest fix): LMB during a lunge queues the bite instead of
+## cancelling the dash. The bite starts the moment a target enters the bite zone, or so
+## that its windup ends exactly as the dash ends (full reach, momentum carried).
+var bite_queued: bool = false
+var lunge_carry: Vector2 = Vector2.ZERO
+var carry_time: float = 0.0
+
+
+func request_lunge(target: Animal = null, heading: float = NAN) -> bool:
 	if act != Act.FREE:
 		if act == Act.BITE_RECOVERY or act == Act.BITE_WINDUP:
 			_fail("Recovering")
@@ -153,7 +165,13 @@ func request_lunge(target: Animal = null) -> bool:
 		_fail("Exhausted")
 		return false
 	lunge_heading = facing
+	if is_player and not is_nan(heading):
+		# the lunge goes where the player aims at the press, not where the body has
+		# turned to so far (MVP controls table: "lunge toward aim")
+		lunge_heading = heading
+		facing = heading
 	lunge_target = target
+	bite_queued = false
 	if is_player:
 		_commit_lunge()
 	else:
@@ -167,13 +185,22 @@ func _commit_lunge() -> void:
 	spend_stamina(lunge_cost())
 	since_lunge_start = 0.0
 	_set_act(Act.LUNGE, cfg.lunge_duration)
+	if eco.telemetry:
+		eco.telemetry.event("lunge", {"id": entity_id, "sp": "croc", "sub": submerged, "x": int(global_position.x), "y": int(global_position.y)})
 	submerged = was_sub
 	facing = lunge_heading
 	wake_time = 0.25
 	npc_sequence_missed = false
+	if terrain != TerrainQuery.LAND and eco.eco_cfg:
+		eco.add_cue(&"splash", global_position, eco.eco_cfg.cue_splash_range, entity_id)
+
+
+const LATE_BITE_GRACE := 0.10   # player: a bite pressed just after the dash still counts as the lunge-bite
 
 
 func request_bite(desire_grapple: bool) -> bool:
+	if is_player and act == Act.BITE_RECOVERY and recovery_kind == &"lunge" and act_time <= LATE_BITE_GRACE:
+		return _start_bite(desire_grapple)
 	if act != Act.FREE and act != Act.LUNGE:
 		if act == Act.BITE_RECOVERY:
 			_fail("Recovering")
@@ -183,7 +210,28 @@ func request_bite(desire_grapple: bool) -> bool:
 		return false
 	if not is_player and since_bite_start < 0.9:
 		return false
+	if is_player and act == Act.LUNGE and not bite_queued:
+		var remaining = act_duration - act_time
+		if remaining > bite_windup_time() and CombatResolver.bite_query(self) == null:
+			bite_queued = true
+			grapple_desire = desire_grapple
+			return true
+	return _start_bite(desire_grapple)
+
+
+func _start_bite(desire_grapple: bool) -> bool:
+	if stamina < cfg.bite_cost:
+		_fail("Exhausted")
+		bite_queued = false
+		return false
 	bite_from_lunge = act == Act.LUNGE
+	lunge_carry = Vector2.ZERO
+	carry_time = 0.0
+	if is_player and bite_from_lunge and override_velocity != null and CombatResolver.bite_query(self) == null:
+		# nothing in reach yet: keep the dash going through the windup
+		lunge_carry = override_velocity
+		carry_time = minf(act_duration - act_time, bite_windup_time())
+	bite_queued = false
 	spend_stamina(cfg.bite_cost)
 	grapple_desire = desire_grapple
 	since_bite_start = 0.0
@@ -328,6 +376,11 @@ func tick_action(dt: float) -> void:
 			facing = lunge_heading
 			var spd = terrain_max_speed(false) * act_value(&"lunge_speed_mult", cfg.lunge_speed_mult)
 			override_velocity = Vector2.from_angle(lunge_heading) * spd
+			if is_player and bite_queued:
+				var remaining = act_duration - act_time
+				if remaining <= bite_windup_time() or CombatResolver.bite_query(self) != null:
+					_start_bite(grapple_desire)
+					return
 			if not is_player:
 				var trigger = act_time >= act_duration * cfg.npc_lunge_bite_fraction
 				if not trigger and lunge_target and lunge_target.alive and CombatResolver.bite_query(self) == lunge_target:
@@ -343,6 +396,10 @@ func tick_action(dt: float) -> void:
 		Act.BITE_WINDUP:
 			facing_locked = true
 			move_mult = cfg.windup_move_mult
+			if carry_time > 0.0 and act_time < carry_time:
+				override_velocity = lunge_carry
+			else:
+				override_velocity = null
 			if act_time >= act_duration:
 				_resolve_bite()
 		Act.BITE_RECOVERY:
@@ -364,7 +421,7 @@ func tick_action(dt: float) -> void:
 			motion_locked = true
 		Act.FEEDING:
 			motion_locked = true
-			if feed_carcass == null or not is_instance_valid(feed_carcass) or feed_carcass.consumed:
+			if feed_carcass == null or not is_instance_valid(feed_carcass) or feed_carcass.portions_left <= 0:
 				_interrupt_feeding()
 			else:
 				feed_progress += dt
@@ -382,6 +439,9 @@ func _resolve_bite() -> void:
 	var target = CombatResolver.bite_query(self)
 	snap_time = 0.12
 	if is_player: eco.cue.emit(&"snap", global_position)
+	if eco.telemetry:
+		eco.telemetry.event("bite", {"id": entity_id, "sp": "croc", "hit": target != null, "target": target.entity_id if target else 0,
+			"x": int(global_position.x), "y": int(global_position.y)})
 	if target == null:
 		miss_snap = true
 		npc_sequence_missed = true
@@ -397,30 +457,70 @@ func _resolve_bite() -> void:
 
 
 func _complete_feed() -> void:
+	## One portion finished (Ecosystem Spec 8): credit exactly 1/N of the body once.
 	var c = feed_carcass
-	feed_carcass = null
-	_set_act(Act.FREE)
-	if c == null or not is_instance_valid(c) or c.consumed:
+	if c == null or not is_instance_valid(c) or c.portions_left <= 0:
+		_interrupt_feeding()
 		return
-	var food: SpeciesProfile = c.profile
-	c.consume(self)
-	var hp_gain = food.food_hp
-	var xp = food.food_xp
+	var hp_gain: float = c.portion_hp()
+	var st_gain: float = c.portion_stamina()
+	var xp: int = c.portion_xp()
 	if adaptations:
-		hp_gain = floorf(hp_gain * adaptations.action_value(&"food_hp_mult", 1.0))
+		hp_gain = hp_gain * adaptations.action_value(&"food_hp_mult", 1.0)
 		xp = int(floor(xp * adaptations.action_value(&"food_xp_mult", 1.0)))
+	c.eat_portion(self)
 	hp = minf(max_hp, hp + hp_gain)
-	stamina = minf(max_stamina, stamina + food.food_stamina)
-	eco.on_meal(self, c)
+	stamina = minf(max_stamina, stamina + st_gain)
+	if not is_player:
+		hunger = maxf(0.0, hunger - c.relief)
+	eco.on_portion(self, c, xp)
 	fed.emit(c.carcass_species, xp if is_player else 0)
 	if is_player and growth:
 		growth.add_xp(xp)
+	elif not is_player and npc_growth_enabled():
+		eco.npc_add_xp(self, xp)
+	# continue to the next portion of the same body while the eater still wants it
+	var more = c.portions_left > 0 and alive and feed_continue_wanted()
+	if is_player and growth and growth.pending_picks > 0:
+		more = false   # adaptation picker opens: release safely, resume needs a new E press
+	if more:
+		c.active_portion = true
+		feed_progress = 0.0
+		act_time = 0.0
+		act_duration = c.feed_time()
+	else:
+		feed_carcass = null
+		c.release_claim(self)
+		feed_progress = 0.0
+		_set_act(Act.FREE)
+
+
+## Player: E still held (PlayerController stops feeding otherwise). NPC: still hungry or hurt.
+func feed_continue_wanted() -> bool:
+	if is_player:
+		return true
+	return hunger > eco.eco_cfg.need_satisfied or hp_frac() <= 0.70
+
+
+func carcass_key() -> String:
+	var idx = npc_stage
+	if is_player and growth:
+		idx = growth.stage_index
+	if is_boss:
+		idx = 3
+	return "croc_" + ["juvenile", "subadult", "adult", "large"][clampi(idx, 0, 3)]
+
+
+func npc_growth_enabled() -> bool:
+	return not is_boss and not is_player
 
 
 func update_visual() -> void:
 	super.update_visual()
 	if sprite and sprite.hframes >= 3 and snap_time > 0.0:
 		sprite.frame = 2
+	elif sprite and sprite.hframes >= 3 and act == Act.FEEDING:
+		sprite.frame = 2 if fmod(anim_time, 0.4) < 0.2 else 0   # jaw synced to the feeding action
 	if sprite and act == Act.GRAPPLE_HOLDER and rolling:
 		sprite.scale.y = -1.0 if int(since_roll_start * 25.0) % 2 == 0 else 1.0
 		sprite.modulate = Palette.CREAM if since_roll_start < 0.1 else sprite.modulate

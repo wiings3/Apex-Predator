@@ -24,6 +24,14 @@ var _block_lmb: bool = false
 var _block_e: bool = false
 var _block_rmb: bool = false
 
+## Short input buffer (playtest fix): a bite/lunge pressed up to BUFFER s before it
+## becomes legal (end of recovery or lunge cooldown) fires on the first legal tick,
+## instead of being dropped with a "Recovering" message. One press = one action.
+const BUFFER := 0.15
+var buf_bite_t: float = -99.0
+var buf_bite_grapple: bool = false
+var buf_lunge_t: float = -99.0
+
 
 func _init(p_croc: Crocodile) -> void:
 	c = p_croc
@@ -56,6 +64,20 @@ func poll_input() -> void:
 	space_pressed = Input.is_action_just_pressed(&"submerge")
 	e_pressed = Input.is_action_just_pressed(&"interact")
 	e_held = Input.is_action_pressed(&"interact")
+
+
+const DT_SLACK := 0.02
+
+
+## True when a lunge press would fail only because recovery/cooldown ends within BUFFER.
+func _lunge_soon() -> bool:
+	var wait = 0.0
+	if c.act == Crocodile.Act.BITE_RECOVERY:
+		wait = c.act_duration - c.act_time
+	elif c.act != Crocodile.Act.FREE:
+		return false
+	wait = maxf(wait, cfg.lunge_cooldown - c.since_lunge_start)
+	return wait > 0.0 and wait <= BUFFER
 
 
 func think() -> void:
@@ -97,9 +119,24 @@ func tick(_dt: float) -> void:
 		_:
 			if space_pressed:
 				c.request_submerge_toggle()
+			var now: float = eco.sim_time
+			var heading = (aim - c.global_position).angle() if aim_valid and aim.distance_to(c.global_position) > 2.0 else NAN
 			if rp:
-				c.request_lunge()
+				if _lunge_soon():
+					buf_lunge_t = now
+				else:
+					c.request_lunge(null, heading)
+			elif c.act == Crocodile.Act.FREE and now - buf_lunge_t <= BUFFER and c.since_lunge_start >= cfg.lunge_cooldown:
+				buf_lunge_t = -99.0
+				c.request_lunge(null, heading)
 			if lp:
+				if c.act == Crocodile.Act.BITE_RECOVERY and c.act_duration - c.act_time <= BUFFER:
+					buf_bite_t = now
+					buf_bite_grapple = lh
+				else:
+					c.request_bite(lh)
+			elif c.act == Crocodile.Act.FREE and now - buf_bite_t <= BUFFER + DT_SLACK:
+				buf_bite_t = -99.0
 				c.request_bite(lh)
 			elif ep and c.act == Crocodile.Act.FREE:
 				var cc = eco.nearest_carcass(c.global_position, c.radius + cfg.feed_range_bonus, c)
