@@ -555,7 +555,8 @@ func _think(s: int) -> void:
 			var big = gn >= 10 and p_hab[si] != HB.WATER and day_f() - float(g_moved.get(a_group[s], -1e9)) >= 20.0
 			if big:
 				g_moved[a_group[s]] = day_f()
-			var txt = "%s led a herd of %d into %s" % [name_of(a_id[s]), gn, land.regions[rg]["name"]] if gn > 1 else "%s entered %s" % [name_of(a_id[s]), land.regions[rg]["name"]]
+			var unit = ["group", "herd", "pack", "school", "group", "group"][p_social[si]]
+			var txt = "%s led a %s of %d into %s" % [name_of(a_id[s]), unit, gn, land.regions[rg]["name"]] if gn > 1 else "%s entered %s" % [name_of(a_id[s]), land.regions[rg]["name"]]
 			_commit("moved", txt, [a_id[s]], big, {"group_n": gn})
 	# land animals only cross deep water, and birds only fly over it: anyone who
 	# finds itself in deep water (a rising river, the end of a crossing) heads for the
@@ -751,6 +752,16 @@ func _seek_water(s: int, ti: int) -> bool:
 	if land.water[ti] == 2 and (p_hab[a_sp[s]] == HB.LAND or p_hab[a_sp[s]] == HB.AIR):
 		return _leave_deep(s)                     # drink from the edge, not mid-river
 	var j = _adjacent_water(x, y)
+	if j >= 0 and p_hab[a_sp[s]] == HB.LAND and land.water[ti] > 0:
+		# standing in the water: step back onto the bank to drink, if there is one
+		for dy in range(-1, 2):
+			for dx in range(-1, 2):
+				var bx = int(x) + dx
+				var by = int(y) + dy
+				if land.inside(bx, by) and land.water[by * land.W + bx] == 0:
+					_go(s, bx + 0.5, by + 0.5, ST.TRAVEL)
+					a_goal[s] = 2
+					return true
 	if j >= 0:
 		a_state[s] = ST.DRINK
 		a_timer[s] = 12
@@ -829,6 +840,8 @@ func _seek_food(s: int, ti: int) -> bool:
 
 
 func _food_at(si: int, i: int) -> float:
+	if p_hab[si] == HB.LAND and land.water[i] > 0:
+		return 0.0                                # land grazers feed on dry ground
 	match p_kind[si]:
 		K.GRAZER:
 			return land.grass[i]
@@ -1136,8 +1149,15 @@ func _try_mate(s: int) -> void:
 ## Rest where it stands, unless that is deep water (then move to the edge first).
 func _rest(s: int) -> void:
 	var h = p_hab[a_sp[s]]
-	if (h == HB.LAND or h == HB.AIR) and land.water[_tile(a_x[s], a_y[s])] == 2 and _leave_deep(s):
+	var w = land.water[_tile(a_x[s], a_y[s])]
+	if (h == HB.LAND or h == HB.AIR) and w == 2 and _leave_deep(s):
 		return
+	if h == HB.LAND and w == 1:
+		# land animals wade to drink or cross, but rest on dry ground
+		var j = _nearest_not_deep(int(a_x[s]), int(a_y[s]), 6, 0)
+		if j >= 0:
+			_go(s, j % land.W + 0.5, j / land.W + 0.5, ST.WANDER)
+			return
 	a_state[s] = ST.REST
 
 
@@ -1151,7 +1171,7 @@ func _leave_deep(s: int) -> bool:
 	return true
 
 
-func _nearest_not_deep(x: int, y: int, max_r: int) -> int:
+func _nearest_not_deep(x: int, y: int, max_r: int, max_w: int = 1) -> int:
 	for r in range(1, max_r + 1):
 		var best = -1
 		var bd = INF
@@ -1169,7 +1189,7 @@ func _nearest_not_deep(x: int, y: int, max_r: int) -> int:
 			if not land.inside(x + dx, y + dy):
 				continue
 			var j = (y + dy) * land.W + x + dx
-			if land.water[j] < 2:
+			if land.water[j] <= max_w:
 				var d = float(dx * dx + dy * dy)
 				if d < bd:
 					bd = d
@@ -1244,7 +1264,7 @@ func _idle(s: int, ti: int) -> void:
 	for k in 4:
 		var px = cx + rng.randf_range(-4.0, 4.0)
 		var py = cy + rng.randf_range(-4.0, 4.0)
-		if land.inside(int(px), int(py)) and _can_stand(si, int(px), int(py)):
+		if land.inside(int(px), int(py)) and _can_stand(si, int(px), int(py)) and (p_hab[si] != HB.LAND or land.water[int(py) * land.W + int(px)] == 0):
 			_go(s, px, py, ST.WANDER)
 			return
 	_rest(s)

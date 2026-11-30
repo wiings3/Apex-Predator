@@ -211,5 +211,30 @@ func _run() -> void:
 	check("map keeps most of the screen with the population panel open", mapr.get_area() > 0.45 * vp.get_area(), "%d%%" % int(100 * mapr.get_area() / vp.get_area()))
 	o.queue_free()
 	await process_frame
+	# ---- layout fits the window: long random seed, selection open, several sizes
+	for res in [Vector2i(1287, 752), Vector2i(1280, 720), Vector2i(1024, 600), Vector2i(1920, 1080), Vector2i(900, 560)]:
+		root.size = res
+		var o2 = load(SCN).instantiate()
+		o2.set_meta("seed", "6166599413280782183")
+		root.add_child(o2)
+		while o2.world == null or o2._initial_zoom:
+			await process_frame
+		o2.set_paused(true)
+		o2.select_entity(o2.world.e_id[0])
+		o2._hover(Vector2i(o2.world.w / 2, o2.world.h / 2))
+		o2.tick_ms_ema = 40.0
+		o2.speed_ok = [true, true, false]
+		o2._refresh_top()
+		for i in 4:
+			await process_frame
+		var vr = Rect2(Vector2.ZERO, Vector2(res)).grow(0.5)
+		var out = []
+		for nm in ["%TopBar", "%BottomBar", "%Inspector", "%MapView", "%InspBody", "%RateLabel", "%TimeLabel"]:
+			var r = o2.get_node(nm).get_global_rect()
+			if not vr.encloses(r):
+				out.append("%s %s" % [nm, r])
+		check("everything fits inside a %dx%d window (long seed)" % [res.x, res.y], out.is_empty(), str(out))
+		o2.queue_free()
+		await process_frame
 	print("\n==== %d checks, %d failed ====" % [n_checks, fails])
 	quit(1 if fails > 0 else 0)

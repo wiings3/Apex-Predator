@@ -129,6 +129,16 @@ func _wire() -> void:
 	%SpeciesBtn.pressed.connect(func(): cycle_species(1))
 	%WildlifeBtn.pressed.connect(toggle_wildlife)
 	%MapView.gui_input.connect(_on_map_input)
+	# long texts (random seeds, place names, the speed note) shrink with an ellipsis
+	# instead of pushing the layout wider than the window
+	for l in [%SeedLabel, %SourceLabel, %RateLabel]:
+		l.clip_text = true
+		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l.custom_minimum_size.x = 0
+	%SeedLabel.size_flags_stretch_ratio = 0.6
+	%SourceLabel.size_flags_stretch_ratio = 0.6
+	%RateLabel.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	%MapView.resized.connect(func(): if map: _sync_view_size())
 	%InspBody.meta_clicked.connect(_on_link)
 	# world switch lives in the pause menu (both worlds stay available)
@@ -143,6 +153,8 @@ func _wire() -> void:
 	place_label = Label.new()
 	place_label.name = "PlaceLabel"
 	place_label.clip_text = true
+	place_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	place_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	place_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var spacer = $Root/TopBar/TopRow/Spacer
 	spacer.add_sibling(place_label)
@@ -151,8 +163,9 @@ func _wire() -> void:
 
 ## UI scale is separate from map zoom: 2x at 720p, 3x at 1080p (14 / 21 px caps).
 func _apply_ui_scale() -> void:
-	var vh = get_viewport_rect().size.y
-	ui_scale = 3 if vh >= 1000 else (2 if vh >= 600 else 1)
+	var vs = get_viewport_rect().size
+	# scale from both sides of the window, so a short-but-narrow window never overflows
+	ui_scale = 3 if (vs.y >= 1000 and vs.x >= 1700) else (2 if (vs.y >= 600 and vs.x >= 1000) else 1)
 	theme = ObserverTheme.make(cat, ui_scale)
 	%Inspector.custom_minimum_size = Vector2(190 * ui_scale, 0)
 	%Chooser.custom_minimum_size = Vector2(0, 0)
@@ -180,6 +193,8 @@ func _start_world(w: ObsWorld) -> void:
 	for e in world.chronicle():
 		feed.append(e)
 	%SeedLabel.text = "SEED %s" % world.seed_text
+	%SeedLabel.tooltip_text = "Seed %s" % world.seed_text
+	%SeedLabel.mouse_filter = Control.MOUSE_FILTER_PASS
 	%SourceLabel.text = world.title
 	%SourceLabel.add_theme_color_override("font_color", cat.pal("alert") if world.synthetic else cat.pal("rock"))
 	%FixtureBtn.visible = world.synthetic
@@ -740,7 +755,7 @@ func _refresh_top() -> void:
 	var r = "PAUSED" if paused else "%.1fx" % achieved
 	var ms = max_speed_estimate()
 	if not speed_ok[2] and ms > 0.0:
-		r += "  20x needs more CPU (max about %dx here)" % int(ms) if speed_ok[1] else "  5x/20x need more CPU (max about %dx)" % int(ms)
+		r += "  max %dx here" % int(ms)
 	%RateLabel.text = r
 
 

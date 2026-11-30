@@ -27,6 +27,8 @@ func _init() -> void:
 					tag = "land_in_deep:" + NatureSim.ST_WORD[st]
 				elif hab == NatureSim.HB.LAND and w > 0 and (st == ST.HUNT or st == ST.STALK):
 					tag = "land_hunting_in_water"
+				elif hab == NatureSim.HB.LAND and w == 1 and (st == ST.REST or st == ST.IDLE or st == ST.GRAZE):
+					tag = "land_resting_in_shallows:" + NatureSim.ST_WORD[st]
 				elif hab == NatureSim.HB.WATER and w == 0:
 					tag = "aquatic_on_land"
 				elif hab == NatureSim.HB.AIR and w == 2 and st != ST.SOAR and st != ST.TRAVEL and st != ST.FLEE and st != ST.WANDER and st != ST.FOLLOW and st != ST.HUNT and st != ST.STALK:
