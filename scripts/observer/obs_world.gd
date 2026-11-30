@@ -8,11 +8,11 @@ extends RefCounted
 
 signal event_committed(e: Dictionary)   # {t, kind, text, ids: Array, significant: bool}
 
-enum T { NONE, GROUND, GRASS_SPARSE, PLANT, DRY, SAND, ROCK, WOOD, JUNGLE, REEDS, SHALLOW, DEEP, BANK }
-const T_KEY := ["", "ground", "grass_sparse", "plant", "dry", "sand", "rock", "wood", "jungle", "reeds", "shallow", "deep", "bank"]
-const T_NAME := ["none", "open ground", "sparse grass", "grass", "dry ground", "sand", "rock", "woodland", "jungle", "reeds", "shallow water", "deep water", "exposed bank"]
+enum T { NONE, GROUND, GRASS_SPARSE, PLANT, DRY, SAND, ROCK, WOOD, JUNGLE, REEDS, SHALLOW, DEEP, BANK, BURNT }
+const T_KEY := ["", "ground", "grass_sparse", "plant", "dry", "sand", "rock", "wood", "jungle", "reeds", "shallow", "deep", "bank", "burnt"]
+const T_NAME := ["none", "open ground", "sparse grass", "grass", "dry ground", "sand", "rock", "woodland", "jungle", "reeds", "shallow water", "deep water", "exposed bank", "burnt ground"]
 # aggregate view: which class wins a tie inside a block (higher = more salient)
-const T_PRIORITY := [0, 1, 2, 4, 3, 3, 6, 5, 5, 6, 7, 8, 4]
+const T_PRIORITY := [0, 1, 2, 4, 3, 3, 6, 5, 5, 6, 7, 8, 4, 5]
 const CHUNK := 32
 
 var w: int = 0
@@ -196,6 +196,12 @@ static func population_tier(n: int) -> int:
 	if n <= 0:
 		return -1
 	return 0 if n == 1 else (1 if n <= 3 else (2 if n <= 7 else 3))
+
+
+## Timestamp text for an event time (same units as sim_time()).
+func format_time(t: float) -> String:
+	var s = int(floor(maxf(0.0, t)))
+	return "%02d:%02d:%02d" % [s / 3600, (s / 60) % 60, s % 60]
 
 
 func time_text() -> String:

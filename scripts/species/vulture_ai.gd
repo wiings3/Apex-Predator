@@ -1,7 +1,7 @@
 class_name VultureAI
 extends WildAI
 ## Vulture (Species Spec 8.4 + Experience addendum flight/search). Soars over a local
-## search area, detects carcasses only within its own sight (96 px flying, 48 px
+## search area, detects carcasses only within its own sight (110 px flying, 48 px
 ## grounded), circles 2-4 s at 14-22 px as real movement, lands at a validated safe
 ## point and eats finite portions through the ledger. Takes off when threatened. A
 ## guarded carcass is circled briefly then abandoned; a vanished one is checked once

@@ -383,6 +383,7 @@ func t07_ui() -> void:
 		root.size = res
 		var o = load(SCN).instantiate()
 		o.set_meta("seed", sd)
+		o.set_meta("river", true)
 		root.add_child(o)
 		while o.world == null or o._initial_zoom:
 			await process_frame
@@ -522,9 +523,9 @@ func t_fixture() -> void:
 	var green0 = f.count_class(ObsWorld.T.WOOD) + f.count_class(ObsWorld.T.JUNGLE) + f.count_class(ObsWorld.T.PLANT)
 	var classes = 0
 	for t in range(1, ObsWorld.T_KEY.size()):
-		if t != ObsWorld.T.BANK and f.count_class(t) > 0:
+		if t != ObsWorld.T.BANK and t != ObsWorld.T.BURNT and f.count_class(t) > 0:
 			classes += 1
-	check("fixture exercises every terrain class but exposed bank", classes == ObsWorld.T_KEY.size() - 2, "%d" % classes)
+	check("fixture exercises every terrain class but exposed bank and burnt ground", classes == ObsWorld.T_KEY.size() - 3, "%d" % classes)
 	f.set_rain(SyntheticWorld.DROUGHT_RAIN)
 	f.advance(1800)
 	var water1 = f.count_class(ObsWorld.T.SHALLOW) + f.count_class(ObsWorld.T.DEEP)

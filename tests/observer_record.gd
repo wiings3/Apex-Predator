@@ -19,6 +19,7 @@ func _run() -> void:
 	var args = OS.get_cmdline_user_args()
 	var o = load(SCN).instantiate()
 	o.set_meta("seed", args[0] if args.size() > 0 else "42")
+	o.set_meta("river", true)
 	o.offline = true
 	root.add_child(o)
 	while o.world == null or o._initial_zoom:

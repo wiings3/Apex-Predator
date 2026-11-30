@@ -29,6 +29,7 @@ func _run() -> void:
 	var sd = args[1] if args.size() > 1 else "42"
 	var o = load(SCN).instantiate()
 	o.set_meta("seed", sd)
+	o.set_meta("river", true)
 	root.add_child(o)
 	await _wait_ready(o)
 	o.set_speed(5)
