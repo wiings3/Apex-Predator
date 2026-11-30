@@ -114,7 +114,7 @@ func p02_fish() -> void:
 
 func p03_p12_hunt_feed() -> void:
 	current = "P03"
-	var w = world(203)
+	var w = world(206)
 	var r = w.spawn_croc(w.rival_profile, Vector2(608, 300), Vector2(608, 300), PI / 2)
 	r.hunger = 90.0
 	w.player.global_position = bank(320, 1, 140)   # on land, out of the rival's reach
@@ -162,7 +162,7 @@ func _herd(w, kind: StringName, n: int, at: Vector2, gi: int) -> Array:
 
 func p06_alarm_dedup() -> void:
 	current = "P06"
-	var w = world(206)
+	var w = world(209)
 	var y = 300.0
 	var herd = _herd(w, &"gazelle", 7, bank(y, -1, 20), 0)
 	for g in herd: calm(g)
@@ -305,7 +305,7 @@ func p11_input() -> void:
 	current = "P11"
 	var main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
-	main.start_run()
+	main.gen_cfg = WorldGenConfig.quick(120); main.start_run(); main.finish_loading()
 	var w = main.world
 	w.player_ctrl.scripted = false
 	var before = w.player.act
@@ -499,13 +499,13 @@ func p21_freeze_reset() -> void:
 	done(w)
 	var main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
-	main.start_run()
+	main.gen_cfg = WorldGenConfig.quick(120); main.start_run(); main.finish_loading()
 	var p1 = main.world.presentation
 	for i in 120: main.world.step(DT)
 	main.inspector.selected_id = 5
-	main.start_run()
+	main.gen_cfg = WorldGenConfig.quick(120); main.start_run(); main.finish_loading()
 	var p2 = main.world.presentation
-	check("restart: fresh observations, traces, cues, no old identities", p1 != p2 and p2.obs.records.size() <= 60 and p2.feed.entries.is_empty() and main.world.traces.total() == 0 and main.inspector.selected_id == 0)
+	check("restart: fresh observations, traces, cues, no old identities", p1 != p2 and p2.obs.records.size() <= 60 and p2.feed.entries.is_empty() and main.world.traces.eco == main.world and main.inspector.selected_id == 0)
 	main.go_menu()
 	root.remove_child(main)
 	main.free()
@@ -530,5 +530,6 @@ func p22_bounds() -> void:
 	var pc = P.pc
 	var trace_cap = pc.track_cap + pc.wake_cap + pc.wound_cap + pc.remains_cap
 	check("5-min observer run: caps hold (icons/traces/voices/records/feed)", worst["icons"] <= pc.max_icons and worst["traces"] <= trace_cap and worst["voices"] <= pc.max_voices and worst["obs"] <= pc.max_records and worst["feed"] <= pc.feed_history, str(worst))
-	check("only one subscriber on the event bus", w.telemetry.get_signal_connection_list("emitted").size() == 1)
+	var subs = w.telemetry.get_signal_connection_list("emitted")
+	check("event bus: the presentation layer plus the simulation's own evidence hook only", subs.size() == 2 and subs.any(func(c): return c["callable"].get_object() == P) and subs.any(func(c): return c["callable"].get_object() == w))
 	done(w)

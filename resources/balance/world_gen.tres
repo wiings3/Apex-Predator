@@ -1,0 +1,6 @@
+[gd_resource type="Resource" script_class="WorldGenConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/worldgen/world_gen_config.gd" id="1_wg"]
+
+[resource]
+script = ExtResource("1_wg")

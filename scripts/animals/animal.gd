@@ -125,10 +125,14 @@ func on_death() -> void:
 	pass
 
 
+var ai_rng := RandomNumberGenerator.new()   # per-animal AI stream, seeded from the stable entity ID
+
+
 func init_animal(p_eco, p_id: int, p_profile: SpeciesProfile) -> void:
 	eco = p_eco
 	cfg = p_eco.cfg
 	entity_id = p_id
+	ai_rng.seed = WorldSeed.stream(p_eco.seed_text, p_eco.stream_version, "ai", p_id)
 	profile = p_profile
 	if profile:
 		species = profile.species

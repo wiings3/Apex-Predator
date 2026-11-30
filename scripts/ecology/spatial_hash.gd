@@ -28,13 +28,21 @@ func query(p: Vector2, r: float) -> Array:
 	var x1 = int(floor((p.x + r) / cell))
 	var y0 = int(floor((p.y - r) / cell))
 	var y1 = int(floor((p.y + r) / cell))
+	var filled = 0
 	for cy in range(y0, y1 + 1):
 		for cx in range(x0, x1 + 1):
 			var arr = cells.get(Vector2i(cx, cy))
 			if arr:
 				out.append_array(arr)
-	out.sort_custom(func(a, b): return a.entity_id < b.entity_id)
+				filled += 1
+	# each cell list is already in ID order (built from the ID-ordered registry)
+	if filled > 1:
+		out.sort_custom(_by_id)
 	return out
+
+
+static func _by_id(a, b) -> bool:
+	return a.entity_id < b.entity_id
 
 
 func query_radius(p: Vector2, r: float) -> Array:

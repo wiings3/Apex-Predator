@@ -127,7 +127,7 @@ func t01_lifecycle() -> void:
 	root.add_child(main)
 	var ok = true
 	for i in 3:
-		main.start_run()
+		main.gen_cfg = WorldGenConfig.quick(120); main.start_run(); main.finish_loading()
 		var players = 0
 		var bosses = 0
 		for a in main.world.animals:
@@ -746,7 +746,7 @@ func t20_pause() -> void:
 	current = "T20"
 	var main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
-	main.start_run()
+	main.gen_cfg = WorldGenConfig.quick(120); main.start_run(); main.finish_loading()
 	main._pause()
 	check("pause sets tree paused + PAUSED", paused and main.state == main.RunState.PAUSED)
 	check("world holder is pausable", main.world_holder.process_mode == Node.PROCESS_MODE_PAUSABLE)

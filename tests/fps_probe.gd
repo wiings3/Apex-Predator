@@ -13,7 +13,7 @@ func _run() -> void:
 	main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
 	await process_frame
-	main.start_run()
+	main.start_run(); main.finish_loading()
 	main.world.player_ctrl.scripted = true
 	var t0 = Time.get_ticks_usec()
 	var frames = 0

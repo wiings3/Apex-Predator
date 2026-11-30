@@ -84,7 +84,7 @@ func _add(kind: StringName, pos: Vector2, radius: float, side: int, zone: int) -
 ## Inland offset from the shoreline (outer shallow edge) on the given bank.
 func _bank_point(y: float, side: int, inland: float) -> Vector2:
 	var bal: BalanceConfig = eco.cfg
-	var x = TerrainQuery.center_x(y) + side * (bal.shallow_half_width + inland)
+	var x = TerrainQuery.center_x(y) + side * (TerrainQuery.wet_half(y) + inland)
 	return Vector2(x, y)
 
 
@@ -136,11 +136,51 @@ func build(rng: RandomNumberGenerator) -> void:
 	validate()
 
 
+## Generated world (Procedural World Spec 4): sites, stocks, territories and gates come
+## from the validated layout; the same data drives AI, resources and the debug view.
+func build_from_layout(L: WorldLayout) -> void:
+	segments = L.band_y0.size()
+	var gi = 0
+	var ai = 0
+	for d in L.sites:
+		var s = _add(d.kind, d.pos, d.radius, d.side, d.band)
+		s.set_meta("sid", d.id)
+		match d.kind:
+			&"grass":
+				s.cap = cfg.grass_capacity
+				s.regen = cfg.grass_regen
+				s.stock = L.grass_stock[gi]
+				gi += 1
+			&"aquatic":
+				s.cap = cfg.aquatic_capacity
+				s.regen = cfg.aquatic_regen
+				s.stock = L.aquatic_stock[ai]
+				ai += 1
+			&"drink":
+				for i in cfg.drink_slots:
+					var off = (i - (cfg.drink_slots - 1) * 0.5) * cfg.drink_slot_spacing
+					s.slot_pos.append(TerrainQuery.shore_drink_point(d.pos.y + off, float(d.side)))
+					s.slot_holder.append(null)
+					s.slot_since.append(0.0)
+	for p in L.territory_sites:
+		territory_sites.append(p)
+	for gd in L.gates:
+		var g = Gate.new()
+		g.id = gates.size()
+		g.name = gd["name"]
+		g.pos = gd["pos"]
+		g.inward = gd["inward"]
+		g.water = gd["water"]
+		g.side = gd["side"]
+		gates.append(g)
+	validate()
+
+
 func _snap_land(p: Vector2, side: int) -> Vector2:
 	var bal: BalanceConfig = eco.cfg
 	p = TerrainQuery.clamp_to_world(p, 40.0)
 	for i in 20:
-		if TerrainQuery.at(p) == TerrainQuery.LAND and absf(TerrainQuery.lateral(p)) >= bal.shallow_half_width + cfg.grass_shore_min:
+		if TerrainQuery.at(p) == TerrainQuery.LAND and absf(TerrainQuery.lateral(p)) >= TerrainQuery.wet_half(p.y) + cfg.grass_shore_min:
 			return p
 		p.x += side * 4.0
 	return p
@@ -271,6 +311,36 @@ func upkeep_slots() -> void:
 				s.slot_since[i] = eco.sim_time
 			elif eco.sim_time - float(s.slot_since[i]) > cfg.slot_arrival_timeout:
 				s.slot_holder[i] = null
+
+
+## Sites whose discs could lie within `r` of p, in site-ID order (coarse 128 px grid
+## built lazily; sites never move). Same result set and order as scanning all sites
+## with the exact distance test applied by the caller.
+var _grid_cells: Dictionary = {}
+var _grid_r: float = -1.0
+const GRID := 128.0
+
+
+func sites_in_reach(p: Vector2, r: float) -> Array:
+	if _grid_r != r:
+		_grid_r = r
+		_grid_cells.clear()
+		var max_rad = 0.0
+		for s in sites:
+			max_rad = maxf(max_rad, s.radius)
+		var reach = r + max_rad
+		for s in sites:
+			var x0 = int(floor((s.pos.x - reach) / GRID))
+			var x1 = int(floor((s.pos.x + reach) / GRID))
+			var y0 = int(floor((s.pos.y - reach) / GRID))
+			var y1 = int(floor((s.pos.y + reach) / GRID))
+			for cy in range(y0, y1 + 1):
+				for cx in range(x0, x1 + 1):
+					var k = Vector2i(cx, cy)
+					if not _grid_cells.has(k):
+						_grid_cells[k] = []
+					_grid_cells[k].append(s)
+	return _grid_cells.get(Vector2i(int(floor(p.x / GRID)), int(floor(p.y / GRID))), [])
 
 
 func sites_near(p: Vector2, r: float, kind: StringName, side: int = 99) -> Array:

@@ -20,7 +20,7 @@ func _run() -> void:
 	root.add_child(main)
 	await process_frame
 	main.forced_seed = 4242
-	main.start_run()
+	main.start_run(); main.finish_loading()
 	var w = main.world
 	w.player_ctrl.scripted = true
 	w.player.global_position = w.habitat.drinks[2].pos + Vector2(-70, 40)

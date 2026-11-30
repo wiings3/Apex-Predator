@@ -13,18 +13,27 @@ static var _grid: PackedByteArray = PackedByteArray()
 static var _cols: int = 0
 static var _rows: int = 0
 static var reeds: Array[Rect2] = []
+# River shape: centreline anchors (y, x), total wet width per anchor, an optional
+# triangular basin widening, and the outer shallow band. The authored MVP map is
+# the special case widths = 2 * shallow_half_width, band = shallow - deep.
+static var _anchors: PackedVector2Array = PackedVector2Array()
+static var _widths: PackedFloat32Array = PackedFloat32Array()
+static var _basin: Vector3 = Vector3.ZERO     # (centre y, half length, added width)
+static var _band: float = 24.0
+static var generated: bool = false
 
 
+## Authored developer/test fixture map (balance.tres river_points).
 static func setup(balance: BalanceConfig) -> void:
 	cfg = balance
-	var ts = cfg.tile_size
-	_cols = int(ceil(cfg.world_size.x / ts))
-	_rows = int(ceil(cfg.world_size.y / ts))
-	_grid.resize(_cols * _rows)
-	for ty in _rows:
-		for tx in _cols:
-			var c = Vector2(tx * ts + ts * 0.5, ty * ts + ts * 0.5)
-			_grid[ty * _cols + tx] = _classify_analytic(c)
+	_anchors = balance.river_points.duplicate()
+	_widths = PackedFloat32Array()
+	for i in _anchors.size():
+		_widths.append(balance.shallow_half_width * 2.0)
+	_basin = Vector3.ZERO
+	_band = balance.shallow_half_width - balance.deep_half_width
+	generated = false
+	_rasterize()
 	reeds.clear()
 	for i in cfg.reed_ys.size():
 		var y: float = cfg.reed_ys[i]
@@ -34,8 +43,45 @@ static func setup(balance: BalanceConfig) -> void:
 		reeds.append(Rect2(Vector2(cx, y) - cfg.reed_size * 0.5, cfg.reed_size))
 
 
+## Generated world (Procedural World Spec 3): the layout is the one authoritative
+## terrain description; tiles, queries, movement and rendering all read it.
+static func setup_layout(balance: BalanceConfig, layout) -> void:
+	cfg = balance
+	_anchors = layout.anchors.duplicate()
+	_widths = layout.widths.duplicate()
+	_basin = layout.basin
+	_band = layout.shallow_band
+	generated = true
+	_rasterize()
+	reeds.clear()
+	for r in layout.reeds:
+		reeds.append(r)
+
+
+static func _rasterize() -> void:
+	var ts = cfg.tile_size
+	_cols = int(ceil(cfg.world_size.x / ts))
+	_rows = int(ceil(cfg.world_size.y / ts))
+	_grid.resize(_cols * _rows)
+	for ty in _rows:
+		for tx in _cols:
+			var c = Vector2(tx * ts + ts * 0.5, ty * ts + ts * 0.5)
+			_grid[ty * _cols + tx] = _classify_analytic(c)
+
+
+static func _seg(y: float) -> Vector2:
+	# (segment index, t) along the anchor list
+	var pts = _anchors
+	if y <= pts[0].y:
+		return Vector2(0, 0.0)
+	for i in range(1, pts.size()):
+		if y <= pts[i].y:
+			return Vector2(i, (y - pts[i - 1].y) / (pts[i].y - pts[i - 1].y))
+	return Vector2(pts.size() - 1, 1.0)
+
+
 static func center_x(y: float) -> float:
-	var pts = cfg.river_points
+	var pts = _anchors
 	if y <= pts[0].y:
 		return pts[0].x
 	for i in range(1, pts.size()):
@@ -46,11 +92,40 @@ static func center_x(y: float) -> float:
 	return pts[pts.size() - 1].x
 
 
+## Total wet width at row y (both shallow bands + deep), before tile discretization.
+static func wet_width(y: float) -> float:
+	var s = _seg(y)
+	var i = int(s.x)
+	var w: float
+	if i == 0:
+		w = _widths[0]
+	else:
+		w = lerpf(_widths[i - 1], _widths[i], s.y)
+	if _basin.z > 0.0:
+		var k = 1.0 - absf(y - _basin.x) / maxf(1.0, _basin.y)
+		if k > 0.0:
+			w += _basin.z * k
+	return w
+
+
+static func wet_half(y: float) -> float:
+	return wet_width(y) * 0.5
+
+
+static func deep_half(y: float) -> float:
+	return wet_width(y) * 0.5 - _band
+
+
+static func shallow_band() -> float:
+	return _band
+
+
 static func _classify_analytic(p: Vector2) -> int:
 	var d = absf(p.x - center_x(p.y))
-	if d <= cfg.deep_half_width:
+	var h = wet_width(p.y) * 0.5
+	if d <= h - _band:
 		return DEEP
-	if d <= cfg.shallow_half_width:
+	if d <= h:
 		return SHALLOW
 	return LAND
 
@@ -103,7 +178,7 @@ static func shore_drink_point(y: float, side: float) -> Vector2:
 	var ts = float(cfg.tile_size)
 	var ty = int(floor(y / ts))
 	var cy = ty * ts + ts * 0.5
-	var best = Vector2(center_x(cy) + side * cfg.shallow_half_width, cy)
+	var best = Vector2(center_x(cy) + side * wet_half(cy), cy)
 	var best_d = INF
 	for tx in _cols:
 		if tile_at(tx, ty) != SHALLOW:

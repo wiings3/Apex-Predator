@@ -15,6 +15,8 @@ var _edge_dots: PackedVector2Array = PackedVector2Array()
 var _deep_marks: PackedVector2Array = PackedVector2Array()
 var _shallow_dots: PackedVector2Array = PackedVector2Array()
 var _phase: int = 0
+var boss_home: Vector2 = Vector2.INF        # generated worlds set this
+var sandbanks: PackedVector2Array = PackedVector2Array()
 var _t: float = 0.0
 
 
@@ -33,6 +35,12 @@ func _process(delta: float) -> void:
 		queue_redraw()
 
 
+func rebuild() -> void:
+	_bank.clear(); _edge_dots.clear(); _deep_marks.clear(); _shallow_dots.clear()
+	_build()
+	queue_redraw()
+
+
 func _build() -> void:
 	if TerrainQuery.cfg == null:
 		return
@@ -45,7 +53,7 @@ func _build() -> void:
 		var row := 0
 		for y in int(c.world_size.y):
 			var cx := TerrainQuery.center_x(y + 0.5)
-			var bx := roundf(cx + side * c.shallow_half_width)
+			var bx := roundf(cx + side * TerrainQuery.wet_half(y + 0.5))
 			var x0 := bx
 			var x1 := bx
 			if prev_b != INF:
@@ -54,7 +62,7 @@ func _build() -> void:
 			_bank.append(Vector2(x0, y)); _bank.append(Vector2(x1 - x0 + 1.0, 1.0))
 			prev_b = bx
 			if row % 3 == 0:
-				_edge_dots.append(Vector2(roundf(cx + side * c.deep_half_width), y))
+				_edge_dots.append(Vector2(roundf(cx + side * TerrainQuery.deep_half(y + 0.5)), y))
 			row += 1
 	for ty in TerrainQuery.rows():
 		for tx in TerrainQuery.cols():
@@ -92,10 +100,15 @@ func _draw() -> void:
 			draw_rect(Rect2(x, y0, 1, h), P.OLIVE)
 			draw_rect(Rect2(x + 1, y0 + 7, 1, h - 1), P.OLIVE)
 			x += 4
-	# dominant crocodile territory: three amber bank ticks, y 700-840
+	# dominant crocodile territory: three amber bank ticks around its home
+	var home: Vector2 = boss_home if boss_home != Vector2.INF else TerrainQuery.cfg.boss_home
 	for i in 3:
-		var y := 712.0 + i * 56.0
+		var y := home.y - 64.0 + i * 56.0
 		var side := -1.0 if i % 2 == 0 else 1.0
-		var x0 := TerrainQuery.center_x(y) + side * (TerrainQuery.cfg.shallow_half_width + 6.0)
+		var x0 := TerrainQuery.center_x(y) + side * (TerrainQuery.wet_half(y) + 6.0)
 		draw_rect(Rect2(x0 - 2, y, 5, 1), P.AMBER)
 		draw_rect(Rect2(x0, y - 2, 1, 5), P.AMBER)
+	# sandbanks: sparse bank-colour pixels on dry ground beside the water
+	for sb in sandbanks:
+		for k in 4:
+			draw_rect(Rect2(sb + Vector2((k % 2) * 4 - 2, (k / 2) * 3 - 1), Vector2(1, 1)), P.BLUE)

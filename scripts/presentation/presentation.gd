@@ -73,16 +73,6 @@ func _on_event(raw: Dictionary) -> void:
 	feed.on_event(e)
 	if layers["audio"]:
 		audio.on_event(e)
-	match String(e["kind"]):
-		"lunge":
-			eco.traces.on_disturbance(Vector2(float(e["x"]), float(e["y"])), int(e["ev"]))
-		"corpse_removed":
-			var cc = null
-			for c in eco.carcasses:
-				if c.death_id == int(e.get("body", 0)):
-					cc = c
-			if cc:
-				eco.traces.on_remains(cc.global_position, int(e["ev"]))
 
 
 ## Simulation-time step (called at the end of Ecosystem.step).

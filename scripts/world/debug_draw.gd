@@ -41,10 +41,28 @@ func _draw() -> void:
 				draw_rect(Rect2(s.slot_pos[i] - Vector2(1, 1), Vector2(3, 3)), Palette.RED if s.slot_holder[i] else Palette.CREAM)
 		for g in eco.habitat.gates:
 			draw_rect(Rect2(g.pos - Vector2(3, 3), Vector2(6, 6)), Palette.AMBER, false, 1.0)
+	# generated-world preview (Procedural World Spec 3.5): centreline anchors, bands,
+	# territory candidates, boss home, reeds, sandbanks
+	if eco.layout:
+		var L = eco.layout
+		for i in range(1, L.anchors.size()):
+			draw_line(L.anchors[i - 1], L.anchors[i], Color(Palette.MUTED, 0.6), 1.0)
+		for an in L.anchors:
+			draw_rect(Rect2(an - Vector2(2, 2), Vector2(4, 4)), Palette.CREAM, false, 1.0)
+		for y in L.band_y0:
+			draw_line(Vector2(0, y), Vector2(eco.cfg.world_size.x, y), Color(Palette.MUTED, 0.25), 1.0)
+		for t in L.territory_sites:
+			draw_line(t - Vector2(3, 3), t + Vector2(3, 3), Palette.AMBER, 1.0)
+			draw_line(t - Vector2(3, -3), t + Vector2(3, -3), Palette.AMBER, 1.0)
+		draw_arc(L.boss_home, 135.0, 0, TAU, 48, Color(Palette.RED, 0.6), 1.0)
+		for r in L.reeds:
+			draw_rect(r, Color(Palette.OLIVE, 0.8), false, 1.0)
+		for sb in L.sandbanks:
+			draw_arc(sb, 6.0, 0, TAU, 12, Color(Palette.BLUE, 0.8), 1.0)
 	if eco.territory:
 		for id in eco.territory.claims.keys():
 			draw_arc(eco.territory.claims[id]["pos"], eco.eco_cfg.claim_radius, 0, TAU, 32, Color(Palette.AMBER, 0.35), 1.0)
-	var sel = eco.get_meta("debug_selected", null)
+	var sel = eco.get_meta("debug_selected") if eco.has_meta("debug_selected") else null
 	if sel and is_instance_valid(sel) and sel.alive:
 		draw_arc(sel.global_position, sel.awareness * eco.cfg.scan_factor, 0, TAU, 40, Color(Palette.CREAM, 0.8), 1.0)
 		for r in sel.threat_mem:
