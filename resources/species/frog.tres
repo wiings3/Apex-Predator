@@ -1,0 +1,30 @@
+[gd_resource type="Resource" script_class="SpeciesProfile" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/species_profile.gd" id="1_s"]
+
+[resource]
+script = ExtResource("1_s")
+species = &"frog"
+display_name = "Frog"
+max_hp = 3.0
+max_stamina = 25.0
+resistance = 3.0
+water_speed = 30.0
+land_speed = 42.0
+acceleration = 600.0
+turn_rate = 900.0
+radius = 2.0
+awareness = 55.0
+stamina_regen = 10.0
+body = &"amphibian"
+modes = PackedStringArray("land", "swim")
+routine_terrain = PackedStringArray("land", "shallow")
+emergency_terrain = PackedStringArray("deep")
+max_shore_dist = 16.0
+diet = PackedStringArray("insects")
+escapes = PackedStringArray("hop", "dive")
+social = &"loose"
+danger_radius = 40.0
+insect_relief = 8.0
+shallow_mult = 1.0
+color = &"olive"

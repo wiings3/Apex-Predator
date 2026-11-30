@@ -13,3 +13,17 @@ const CREAM := Color("#E6E4D6")   # zebra, UI text
 const MUTED := Color("#6E716B")   # secondary UI text, carcass tint
 const RED := Color("#C65D4F")     # health / damage
 const AMBER := Color("#E0B76D")   # warning, telegraph, XP
+
+
+static func named(n: StringName) -> Color:
+	match n:
+		&"navy": return NAVY
+		&"blue": return BLUE
+		&"green": return GREEN
+		&"olive": return OLIVE
+		&"tan": return TAN
+		&"cream": return CREAM
+		&"muted": return MUTED
+		&"red": return RED
+		&"amber": return AMBER
+	return CREAM

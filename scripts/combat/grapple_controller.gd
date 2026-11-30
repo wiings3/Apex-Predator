@@ -86,11 +86,11 @@ func holder_drain_mult(h: Animal) -> float:
 func escape_direction(l: GrappleLink) -> Vector2:
 	var v = l.victim
 	var away = (v.global_position - l.holder.global_position).normalized()
-	if v.is_herbivore():
+	if v.is_land_animal():
 		if v.terrain != TerrainQuery.LAND:
 			return TerrainQuery.dry_direction(v.global_position)
 		return away
-	if v.is_fish():
+	if v.is_aquatic():
 		var dd = TerrainQuery.deeper_direction(v.global_position)
 		return dd if v.terrain != TerrainQuery.DEEP and dd != Vector2.ZERO else away
 	if v.is_player and l.player_escape.length_squared() > 0.01:
@@ -145,7 +145,7 @@ func tick_pre(dt: float) -> void:
 		var hd = cfg.holder_drain_controlled if l.controlled else cfg.holder_drain_contested
 		h.spend_stamina(hd * holder_drain_mult(h) * dt)
 		var vd = cfg.victim_drain_controlled if l.controlled else cfg.victim_drain_contested
-		if v.is_fish():
+		if v.is_aquatic():
 			vd = cfg.fish_victim_drain
 		v.spend_stamina(vd * dt)
 		if h.stamina <= 0.0:

@@ -14,13 +14,16 @@ var acc: float = 0.0
 var immigrated: Dictionary = {}
 var emigrated: Dictionary = {}
 var deferred: Dictionary = {}      # reason -> count
-const SPECIES := ["fish", "gazelle", "zebra", "croc"]
+var SPECIES: Array = ["fish", "gazelle", "zebra", "croc"]   # enabled roster (Species Spec 7.1)
 const GROUP_INIT := {"fish": 4, "gazelle": 7, "zebra": 4, "croc": 1}
+const WATER_ENTRY := ["fish", "croc", "bigfish", "turtle", "hippo", "frog"]
 
 
 func _init(p_eco, p_cfg: EcologyConfig) -> void:
 	eco = p_eco
 	cfg = p_cfg
+	if eco.has_method("enabled_species"):
+		SPECIES = eco.enabled_species()
 	for sp in SPECIES:
 		budgets[sp] = float(cfg.immigration[sp][5])
 		last_group_start[sp] = -9999.0
@@ -60,11 +63,17 @@ func total_reserved() -> int:
 
 
 func habitat_fraction(sp: String) -> float:
+	var b = cfg.bands
 	match sp:
-		"fish": return eco.habitat.mean_frac(&"aquatic")
-		"gazelle", "zebra": return eco.habitat.mean_frac(&"grass")
+		"fish", "turtle": return eco.habitat.mean_frac(&"aquatic")
+		"gazelle", "zebra", "hippo", "warthog": return eco.habitat.mean_frac(&"grass")
+		"frog", "monitor": return eco.habitat.mean_frac(&"insects") if not eco.habitat.insects.is_empty() else 0.0
+		"heron", "bigfish": return clampf(living("fish") / float(b["fish"][2]), 0.0, 1.0)
+		"hyena", "lion": return clampf((living("gazelle") / float(b["gazelle"][2]) + living("zebra") / float(b["zebra"][2])) * 0.5, 0.0, 1.0)
+		"vulture":
+			# recent local carrion availability (aggregate admission data only)
+			return 1.0 if eco.carcasses.size() > 0 else 0.2
 		_:
-			var b = cfg.bands
 			return clampf((living("fish") / float(b["fish"][2]) + living("gazelle") / float(b["gazelle"][2]) + living("zebra") / float(b["zebra"][2])) / 3.0, 0.0, 1.0)
 
 
@@ -153,7 +162,7 @@ func _consider_immigration(sp: String) -> void:
 func _gates_for(sp: String, side: int = 0) -> Array:
 	var out = []
 	for g in eco.habitat.gates:
-		var water = sp == "fish" or sp == "croc"
+		var water = sp in WATER_ENTRY
 		if g.water == water and (side == 0 or g.side == side):
 			out.append(g)
 	return out
@@ -257,14 +266,14 @@ func _evaluate_emigration() -> void:
 			for o in eco.spatial.query(a.global_position, cfg.crowd_radius):
 				if o.alive and o.species == a.species and o.global_position.distance_to(a.global_position) <= cfg.crowd_radius:
 					crowd += 1
-			var local = eco.habitat.sites_near(a.global_position, cfg.crowd_radius + 40.0, &"aquatic" if a.is_fish() else &"grass")
+			var local = eco.habitat.sites_near(a.global_position, cfg.crowd_radius + 40.0, &"aquatic" if a.is_aquatic() else &"grass")
 			var lf = 1.0
 			if not local.is_empty():
 				lf = 0.0
 				for s in local:
 					lf += s.frac()
 				lf /= local.size()
-			tm["crowd"] = float(tm["crowd"]) + dt if (crowd > 2 * int(GROUP_INIT[sp]) and lf < cfg.crowd_resource) else 0.0
+			tm["crowd"] = float(tm["crowd"]) + dt if (crowd > 2 * int(GROUP_INIT.get(sp, 2)) and lf < cfg.crowd_resource) else 0.0
 			if float(tm["crowd"]) >= cfg.crowd_time:
 				reason = "crowding"
 		if reason != "":
@@ -274,7 +283,7 @@ func _evaluate_emigration() -> void:
 func _nearest_gate(a: Animal):
 	var sp = String(a.species)
 	var side = 0
-	if a.is_herbivore():
+	if a.is_land_animal():
 		side = -1 if TerrainQuery.lateral(a.global_position) < 0.0 else 1
 	var best = null
 	var bd = INF
@@ -323,7 +332,8 @@ func _process_departures() -> void:
 		if a is Crocodile and a.act != Crocodile.Act.FREE:
 			continue
 		var threatened = false
-		for e in Perception.remembered(a, func(o: Animal): return o.is_croc() and o != a):
+		var is_c = a.is_croc()
+		for e in Perception.remembered(a, func(o: Animal): return (o.is_croc() and o != a) if is_c else Relations.is_threat(a, o)):
 			if e["dist"] <= cfg.gate_threat_block:
 				threatened = true
 				break

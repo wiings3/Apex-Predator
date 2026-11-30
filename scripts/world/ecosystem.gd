@@ -36,6 +36,7 @@ var rng := RandomNumberGenerator.new()
 var seed_value: int = 0
 var seed_text: String = "0"          # canonical decimal seed (Procedural World Spec 2.1)
 var stream_version: int = 1
+var roster: String = "baseline"      # wildlife roster (Species Spec 11); set before start_generated
 var layout: WorldLayout = null       # generated world (null on the authored test fixture)
 var rng_adapt := RandomNumberGenerator.new()
 var arrival_tick: int = -1           # tick at which the player entered (-1: not yet / fixture)
@@ -123,9 +124,12 @@ static func configure_statics(balance: BalanceConfig, eco_c: EcologyConfig = nul
 	TerrainQuery.setup(balance)
 	CombatResolver.cfg = balance
 	Perception.cfg = balance
+	if not Relations.ready():
+		Relations.load_catalog()
 	if eco_c:
 		EcoMemory.cfg = eco_c
 		EcoSense.cfg = eco_c
+		SpeciesKit.ec = eco_c
 
 
 ## Build a fresh run. Pass seed < 0 for a fresh random seed.
@@ -167,6 +171,9 @@ func start_run(p_seed: int = -1, populate: bool = true, p_observer: bool = false
 	habitat = HabitatMap.new(self, eco_cfg)
 	habitat.build(rng_res)
 	territory = TerritoryManager.new(self)
+	_setup_roster()
+	if added_species().any(func(sp): return "insects" in wild_profile(sp).diet):
+		habitat.build_insects(WorldSeed.rng(str(seed_value), stream_version, "insects", 0))
 	migration = MigrationManager.new(self, eco_cfg)
 	grapples = GrappleController.new(self)
 	_spawn_player()
@@ -195,6 +202,9 @@ func start_generated(L: WorldLayout, populate: bool = true) -> void:
 	Perception.cfg = cfg
 	EcoMemory.cfg = eco_cfg
 	EcoSense.cfg = eco_cfg
+	SpeciesKit.ec = eco_cfg
+	if not Relations.ready():
+		Relations.load_catalog()
 	layout = L
 	seed_text = L.seed_text
 	seed_value = WorldSeed.to_int(L.seed_text)
@@ -216,11 +226,15 @@ func start_generated(L: WorldLayout, populate: bool = true) -> void:
 	habitat = HabitatMap.new(self, eco_cfg)
 	habitat.build_from_layout(L)
 	territory = TerritoryManager.new(self)
+	_setup_roster()
 	migration = MigrationManager.new(self, eco_cfg)
 	grapples = GrappleController.new(self)
 	player = null
+	if added_species().any(func(sp): return "insects" in wild_profile(sp).diet):
+		habitat.build_insects(WorldSeed.rng(seed_text, stream_version, "insects", att))
 	if populate:
 		_populate_generated(L)
+		_populate_roster(WorldSeed.rng(seed_text, stream_version, "roster", att))
 	spatial.rebuild(animals)
 	telemetry.event("run_start", {"seed": seed_text, "profile": String(L.profile), "attempt": att, "generated": true})
 	var river = get_node_or_null("River")
@@ -487,7 +501,7 @@ func _init_ecology(a: Animal, g: SocialGroup) -> void:
 		var sp = eco_cfg.herd_need_spread
 		if g:
 			a.hunger = clampf(g.get_meta("mean_h") + rng_traits.randf_range(-sp, sp), 15.0, 75.0)
-			a.thirst = clampf(g.get_meta("mean_t") + rng_traits.randf_range(-sp, sp), 10.0, 85.0) if a.is_herbivore() else 0.0
+			a.thirst = clampf(g.get_meta("mean_t") + rng_traits.randf_range(-sp, sp), 10.0, 85.0) if (a.profile and a.profile.drinks) else 0.0
 			a.fatigue = clampf(g.get_meta("mean_f") + rng_traits.randf_range(-sp, sp), 0.0, 35.0)
 		else:
 			a.hunger = rng_traits.randf_range(15.0, 75.0)
@@ -597,6 +611,148 @@ func _apply_npc_growth(c: Crocodile) -> void:
 	telemetry.event("growth", {"id": c.entity_id, "from": eco_cfg.npc_stage_names[from], "to": eco_cfg.npc_stage_names[target], "xp": c.npc_xp, "earned": c.npc_xp - c.npc_start_xp})
 
 
+# ================================================================ trial wildlife (Species Instincts Spec)
+const BASELINE_SPECIES := ["fish", "gazelle", "zebra", "croc"]
+## development order (spec 11): shoreline/aquatic, land predators/pressure, small wildlife
+const WILD_ORDER := ["heron", "bigfish", "vulture", "hyena", "lion", "hippo", "frog", "turtle", "warthog", "monitor"]
+var _added: Array = []
+var _wild_profiles: Dictionary = {}
+var _wild_scenes: Dictionary = {}
+var _wild_ai: Dictionary = {}
+
+
+func _setup_roster() -> void:
+	_added.clear()
+	var r = roster.strip_edges()
+	if r == "" or r == "baseline":
+		return
+	var want: Array = WILD_ORDER.duplicate() if r == "expanded" else Array(r.split(",", false)).map(func(x): return x.strip_edges())
+	for sp in WILD_ORDER:
+		if sp in want:
+			_added.append(sp)
+
+
+func added_species() -> Array:
+	return _added
+
+
+func enabled_species() -> Array:
+	return BASELINE_SPECIES + _added
+
+
+func wild_profile(sp: String) -> SpeciesProfile:
+	if not _wild_profiles.has(sp):
+		_wild_profiles[sp] = load("res://resources/species/%s.tres" % sp)
+	return _wild_profiles[sp]
+
+
+## Every enabled species' profile, for developer validation (spec 1.1, S29).
+func enabled_profiles() -> Dictionary:
+	var d = {"fish": fish_profile, "gazelle": gazelle_profile, "zebra": zebra_profile, "croc": rival_profile}
+	for sp in _added:
+		d[sp] = wild_profile(sp)
+	return d
+
+
+## Spawn one trial animal through the same registry, needs and telemetry as everyone else.
+func spawn_wild(sp: String, pos: Vector2, g: SocialGroup = null, p_home: Vector2 = Vector2.INF) -> Animal:
+	if not _wild_scenes.has(sp):
+		_wild_scenes[sp] = load("res://scenes/animals/%s.tscn" % sp)
+		_wild_ai[sp] = load("res://scripts/species/%s_ai.gd" % sp)
+	var prof = wild_profile(sp)
+	var w: Animal = _wild_scenes[sp].instantiate()
+	entities_layer.add_child(w)
+	w.global_position = pos
+	w.init_animal(self, _new_id(), prof)
+	w.facing = w.ai_rng.randf_range(-PI, PI)
+	_init_ecology(w, g)
+	if prof.drinks and w.thirst <= 0.0:
+		w.thirst = rng_traits.randf_range(10.0, 60.0)
+	var home = pos if p_home == Vector2.INF else p_home
+	w.controller = _wild_ai[sp].new(w, g, home)
+	animals.append(w)
+	var kinds: Array = []
+	for k in prof.diet:
+		kinds.append(StringName(k))
+	kinds.append(&"rest")
+	if prof.drinks:
+		kinds.append(&"drink")
+	if prof.body == &"bigfish" or prof.body == &"hippo" or "swim" in prof.modes:
+		kinds.append(&"deep")
+	var sd = int(signf(TerrainQuery.lateral(home)))
+	EcoMemory.seed_knowledge(w, home, eco_cfg.known_site_radius, kinds, sd if prof.body == &"land" else 99)
+	return w
+
+
+## A legal spawn point for `sp` near `around` (seeded), or INF.
+func _wild_point(sp: String, around: Vector2, spread: float, r: RandomNumberGenerator) -> Vector2:
+	var prof = wild_profile(sp)
+	var mask = SpeciesKit.mask_of(prof.routine_terrain)
+	for i in 60:
+		var q = around + Vector2(r.randf_range(-spread, spread), r.randf_range(-spread, spread))
+		if not TerrainQuery.in_bounds(q, prof.radius + 6.0):
+			continue
+		if SpeciesKit.cell_bit(q) & mask == 0:
+			continue
+		if prof.max_shore_dist >= 0.0 and TerrainQuery.at(q) == TerrainQuery.LAND and Relations.shore_dist(q) > prof.max_shore_dist:
+			continue
+		if prof.body == &"land" and Relations.shore_dist(q) < 20.0:
+			continue
+		if _far_enough(q, prof.radius + 10.0):
+			return q
+	return Vector2.INF
+
+
+func _shore_point(r: RandomNumberGenerator, inland: float) -> Vector2:
+	var y = r.randf_range(40.0, cfg.world_size.y - 40.0)
+	var sd = -1.0 if r.randf() < 0.5 else 1.0
+	return Vector2(TerrainQuery.center_x(y) + sd * (TerrainQuery.wet_half(y) + inland), y)
+
+
+## Initial trial community (spec 7.1): counts from the population bands, positions
+## from the generated habitat, seeded by the world's own "roster" stream.
+func _populate_roster(r: RandomNumberGenerator) -> void:
+	for sp in _added:
+		var n = int(eco_cfg.bands[sp][0])
+		var prof = wild_profile(sp)
+		var social = prof.social == &"clan" or prof.social == &"pride" or prof.social == &"herd"
+		var g: SocialGroup = null
+		var center = Vector2.INF
+		match sp:
+			"hyena", "lion", "warthog":
+				var opts = habitat.rests if sp != "warthog" else habitat.grass
+				var s = opts[r.randi_range(0, opts.size() - 1)]
+				center = s.pos
+			"hippo":
+				var s = habitat.grass[r.randi_range(0, habitat.grass.size() - 1)]
+				center = Vector2(TerrainQuery.center_x(s.pos.y) + signf(TerrainQuery.lateral(s.pos)) * (TerrainQuery.wet_half(s.pos.y) - 10.0), s.pos.y)
+		if social and center != Vector2.INF:
+			g = new_group(StringName(sp), center)
+		for i in n:
+			var q = Vector2.INF
+			for attempt in 8:
+				var around: Vector2
+				match sp:
+					"heron":
+						around = _shore_point(r, -8.0)
+					"bigfish", "turtle":
+						var s = habitat.aquatic[r.randi_range(0, habitat.aquatic.size() - 1)]
+						around = s.pos if sp == "bigfish" else Vector2(TerrainQuery.center_x(s.pos.y) + signf(TerrainQuery.lateral(s.pos) + 0.01) * (TerrainQuery.wet_half(s.pos.y) - 8.0), s.pos.y)
+					"vulture":
+						around = habitat.rests[r.randi_range(0, habitat.rests.size() - 1)].pos
+					"frog", "monitor":
+						around = habitat.insects[r.randi_range(0, habitat.insects.size() - 1)].pos if not habitat.insects.is_empty() else _shore_point(r, 4.0)
+					_:
+						around = center
+				q = _wild_point(sp, around, 40.0 if center != Vector2.INF else 20.0, r)
+				if q != Vector2.INF:
+					break
+			if q == Vector2.INF:
+				push_warning("roster: no legal start for %s" % sp)
+				continue
+			spawn_wild(sp, q, g, center if center != Vector2.INF else q)
+
+
 # ---------------------------------------------------------------- migration hooks
 func spawn_immigrant(sp: String, gate, r: Dictionary) -> Animal:
 	var idx = int(r["spawned"])
@@ -630,6 +786,18 @@ func spawn_immigrant(sp: String, gate, r: Dictionary) -> Animal:
 		"croc":
 			var stage = int(r["stage"])
 			a = spawn_croc(rival_profile, pos, inner, gate.inward.angle(), false, stage, eco_cfg.npc_thresholds[stage])
+		_:
+			# trial species: physical entry through a compatible gate (birds fly in)
+			var prof = wild_profile(sp)
+			var social = prof.social == &"clan" or prof.social == &"pride" or prof.social == &"herd"
+			if social and r["group"] == null:
+				r["group"] = new_group(StringName(sp), inner)
+			a = spawn_wild(sp, pos, r["group"] if social else null, inner)
+			a.facing = gate.inward.angle()
+			if "flight" in prof.modes:
+				a.airborne = true
+				a.controller.state = WildAI.S.FLY
+				a.controller.fly_to = Vector2.INF
 	return a
 
 
@@ -780,7 +948,7 @@ func _tick_needs(dt: float) -> void:
 		var key = "boss" if a.is_boss else String(a.species)
 		var r: Array = ec.need_rates[key]
 		a.hunger += float(r[0]) * dt
-		if a.is_herbivore():
+		if a.profile and a.profile.drinks:
 			if a.activity == &"drink":
 				a.thirst -= float(ec.drink_rate[String(a.species)]) * dt
 			else:
@@ -794,7 +962,8 @@ func _tick_needs(dt: float) -> void:
 			var s = a.activity_site
 			if a.global_position.distance_to(s.pos) <= s.radius + a.radius:
 				var units = habitat.take(s, float(ec.consume_rate.get(String(a.species), 1.0)) * dt)
-				a.hunger -= units * float(r[4])
+				var per = a.profile.insect_relief if s.kind == &"insects" else float(r[4])
+				a.hunger -= units * per
 				telemetry.count("food_units_" + String(a.species), int(round(units * 100.0)))
 				if units > 0.0:
 					telemetry.count("forage_seconds_" + String(a.species))
@@ -909,10 +1078,10 @@ func snapshot_row() -> Dictionary:
 
 func _soft_separation() -> void:
 	for a in animals:
-		if not a.alive or a.grapple != null:
+		if not a.alive or a.grapple != null or a.airborne:
 			continue
 		for b in spatial.query(a.global_position, a.radius + 16.0):
-			if b.entity_id <= a.entity_id or not b.alive or b.grapple != null:
+			if b.entity_id <= a.entity_id or not b.alive or b.grapple != null or b.airborne:
 				continue
 			var d = b.global_position - a.global_position
 			var min_d = a.radius + b.radius

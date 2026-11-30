@@ -52,6 +52,7 @@ var aquatic: Array = []
 var rests: Array = []
 var deeps: Array = []
 var drinks: Array = []
+var insects: Array = []      # insect patches (Species Spec 7): renewable, finite, local
 var gates: Array = []
 var territory_sites: Array = []   # Vector2 candidates for ordinary claims
 var segments: int = 0
@@ -78,6 +79,7 @@ func _add(kind: StringName, pos: Vector2, radius: float, side: int, zone: int) -
 		&"rest": rests.append(s)
 		&"deep": deeps.append(s)
 		&"drink": drinks.append(s)
+		&"insects": insects.append(s)
 	return s
 
 
@@ -176,6 +178,43 @@ func build_from_layout(L: WorldLayout) -> void:
 	validate()
 
 
+## Insect patches on reed / shoreline anchors (Species Spec 7): 12 patches, capacity
+## 12, initial 6-12 seeded, +0.08/s. Placed on land within 14 px of the wet edge or in
+## reeds (shallow), spread along both banks. Only built when an insect eater is enabled.
+func build_insects(rng: RandomNumberGenerator) -> void:
+	var bal: BalanceConfig = eco.cfg
+	var anchors: Array = []
+	for r in TerrainQuery.reeds:
+		anchors.append(r.get_center())
+	var n = cfg.insect_patches
+	var tries = 0
+	while anchors.size() < n * 3 and tries < 400:
+		tries += 1
+		var y = rng.randf_range(24.0, bal.world_size.y - 24.0)
+		var sd = -1.0 if rng.randf() < 0.5 else 1.0
+		anchors.append(Vector2(TerrainQuery.center_x(y) + sd * (TerrainQuery.wet_half(y) + rng.randf_range(3.0, 12.0)), y))
+	var made = 0
+	for q in anchors:
+		if made >= n:
+			break
+		if not TerrainQuery.in_bounds(q, 12.0) or TerrainQuery.at(q) == TerrainQuery.DEEP:
+			continue
+		var clash = false
+		for s in insects:
+			if s.pos.distance_to(q) < 48.0:
+				clash = true
+				break
+		if clash:
+			continue
+		var sd2 = int(signf(TerrainQuery.lateral(q)))
+		var s = _add(&"insects", q, cfg.insect_radius, sd2, int(q.y / maxf(1.0, cfg.segment_height)))
+		s.cap = cfg.insect_capacity
+		s.regen = cfg.insect_regen
+		s.stock = rng.randf_range(cfg.insect_start.x, cfg.insect_start.y)
+		made += 1
+	_grid_r = -1.0   # site grid includes the new patches
+
+
 func _snap_land(p: Vector2, side: int) -> Vector2:
 	var bal: BalanceConfig = eco.cfg
 	p = TerrainQuery.clamp_to_world(p, 40.0)
@@ -222,6 +261,9 @@ func validate() -> void:
 			&"aquatic", &"deep":
 				if TerrainQuery.at(s.pos) != TerrainQuery.DEEP:
 					validation_errors.append("%s#%d not in deep water" % [s.kind, s.id])
+			&"insects":
+				if TerrainQuery.at(s.pos) == TerrainQuery.DEEP:
+					validation_errors.append("insects#%d in deep water" % s.id)
 			&"drink":
 				for sp in s.slot_pos:
 					if TerrainQuery.at(sp) != TerrainQuery.SHALLOW:
@@ -238,6 +280,8 @@ func validate() -> void:
 
 # ---------------------------------------------------------------- resources (1 Hz)
 func regrow(dt: float) -> void:
+	for s in insects:
+		s.stock = minf(s.cap, s.stock + s.regen * dt)
 	for s in grass:
 		s.stock = minf(s.cap, s.stock + s.regen * dt)
 	for s in aquatic:
@@ -254,7 +298,7 @@ func take(s: Site, amount: float) -> float:
 
 
 func site_at(p: Vector2, kind: StringName) -> Site:
-	var list = grass if kind == &"grass" else (aquatic if kind == &"aquatic" else (rests if kind == &"rest" else (deeps if kind == &"deep" else drinks)))
+	var list = grass if kind == &"grass" else (aquatic if kind == &"aquatic" else (rests if kind == &"rest" else (deeps if kind == &"deep" else (insects if kind == &"insects" else drinks))))
 	for s in list:
 		if p.distance_to(s.pos) <= s.radius:
 			return s

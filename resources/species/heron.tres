@@ -1,0 +1,42 @@
+[gd_resource type="Resource" script_class="SpeciesProfile" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/data/species_profile.gd" id="1_s"]
+
+[resource]
+script = ExtResource("1_s")
+species = &"heron"
+display_name = "Heron"
+max_hp = 14.0
+max_stamina = 40.0
+resistance = 12.0
+water_speed = 0.0
+land_speed = 28.0
+air_speed = 88.0
+acceleration = 260.0
+turn_rate = 540.0
+radius = 4.0
+awareness = 95.0
+stamina_regen = 12.0
+body = &"bird"
+modes = PackedStringArray("land", "wade", "flight")
+routine_terrain = PackedStringArray("land", "shallow")
+emergency_terrain = PackedStringArray()
+max_shore_dist = 20.0
+diet = PackedStringArray()
+carrion = PackedStringArray()
+strategies = PackedStringArray("wade_strike")
+escapes = PackedStringArray("fly")
+social = &"loose"
+danger_radius = 70.0
+attack_damage = 9.0
+attack_reach = 11.0
+attack_windup = 0.18
+attack_recovery = 0.35
+attack_cooldown = 1.2
+attack_stamina = 4.0
+chase_limit = 0.0
+shallow_mult = 1.0
+takeoff_time = 0.25
+landing_time = 0.35
+color = &"cream"
+carcass_sight = 40.0

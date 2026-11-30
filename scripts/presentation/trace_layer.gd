@@ -6,7 +6,10 @@ var pres
 
 
 func _draw() -> void:
-	if pres == null or not pres.layers["traces"]:
+	if pres == null:
+		return
+	_draw_insects()
+	if not pres.layers["traces"]:
 		return
 	var eco = pres.eco
 	var pc: PresentationConfig = pres.pc
@@ -50,3 +53,21 @@ func _draw() -> void:
 					draw_rect(Rect2(p + Vector2(-2, 0), Vector2(2, 1)), c3)
 					draw_rect(Rect2(p + Vector2(1, -1), Vector2(1, 2)), c3)
 					draw_rect(Rect2(p + Vector2(0, 2), Vector2(3, 1)), c3)
+
+
+## Insect patches (Species Spec 8.8): a few hovering 1-px specks whose count follows
+## the patch's real stock, so depletion and regrowth are visible. No bodies, no RNG.
+func _draw_insects() -> void:
+	var hab = pres.eco.habitat
+	if hab == null or hab.insects.is_empty():
+		return
+	var rect: Rect2 = pres.obs.view_rect.grow(12.0)
+	var t: float = pres.eco.sim_time
+	for s in hab.insects:
+		if pres.obs.view_valid and not rect.has_point(s.pos):
+			continue
+		var n = int(ceil(clampf(s.stock / maxf(0.01, s.cap), 0.0, 1.0) * 6.0))
+		for k in n:
+			var ph = t * (1.3 + 0.17 * k) + float(s.id * 7 + k * 13)
+			var off = Vector2(cos(ph) * (3.0 + k % 3 * 2.0), sin(ph * 1.7) * 2.0 - 2.0 - float(k % 2) * 2.0)
+			draw_rect(Rect2((s.pos + off).round(), Vector2(1, 1)), Palette.MUTED)

@@ -4,7 +4,8 @@ extends SceneTree
 ##   static            W01 W02 W03 W04            (200-seed static corpus, no warmup)
 ##   life  <seeds...>  W05-W07 W09-W16 W21 W22    (full 300 s warmups; each seed twice)
 ##   lifecycle         W17-W20 W25                (short warmups through the real controller)
-##   equiv <seed>      W08: real-time _physics_process path vs accelerated warmup
+##   equiv <seed> [roster]  W08: real-time _physics_process path vs accelerated warmup
+##                     (roster "expanded" = Species Spec S28 with the trial species)
 ##                     (run with --fixed-fps 60 so each engine frame is one 1/60 s tick)
 ##   bench <n> <ofs>   W23: n random-corpus seeds, per-stage timings
 ## Reports go to user://world_report_<group>.json and stdout.
@@ -39,7 +40,7 @@ func _run() -> void:
 		"static": g_static()
 		"life": await g_life(args.slice(1))
 		"lifecycle": await g_lifecycle()
-		"equiv": await g_equiv(args[1] if args.size() > 1 else corpus_seed(0))
+		"equiv": await g_equiv(args[1] if args.size() > 1 else corpus_seed(0), args[2] if args.size() > 2 else "baseline")
 		"bench": g_bench(int(args[1]) if args.size() > 1 else 30, int(args[2]) if args.size() > 2 else 0)
 	report["checks"] = results.size()
 	report["failed"] = fails
@@ -499,12 +500,14 @@ func _free(w) -> void:
 
 
 # ================================================================ equiv: W08 (and W10)
-func g_equiv(sd: String) -> void:
+func g_equiv(sd: String, roster: String = "baseline") -> void:
 	current = "W08"
+	var wc = WorldGenConfig.new()
+	wc.roster = roster
 	var checkpoints = [0, 3600, 7200, 10800, 14400, 18000]
 	# A: accelerated warmup in irregular batches with frame yields between them
 	# (batch size / yielding must not matter), world hidden
-	var a = _init_world(sd)
+	var a = _init_world(sd, wc)
 	a.prepare()
 	var tA = Time.get_ticks_msec()
 	var sizes = [1, 7, 240, 480, 33, 120]
@@ -521,7 +524,7 @@ func g_equiv(sd: String) -> void:
 	_free(a.world)
 	# A2: same accelerated path with exact checkpoint stops
 	var dA = {}
-	var a2 = _init_world(sd)
+	var a2 = _init_world(sd, wc)
 	a2.prepare()
 	for cp in checkpoints:
 		while a2.world.tick_count < cp:
@@ -531,7 +534,7 @@ func g_equiv(sd: String) -> void:
 	_free(a2.world)
 	# B: the ordinary real-time path: world.running, engine physics frames drive
 	# Ecosystem._physics_process (run with --fixed-fps 60: one 1/60 s tick per frame)
-	var b = _init_world(sd)
+	var b = _init_world(sd, wc)
 	b.prepare()
 	var w = b.world
 	w.visible = true

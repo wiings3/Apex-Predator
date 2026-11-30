@@ -14,7 +14,7 @@ static func invariants(w) -> Array:
 		if a.is_player:
 			bad.append("player present before arrival")
 		var t = TerrainQuery.at(a.global_position)
-		if a.is_herbivore() and t == TerrainQuery.DEEP and a.grapple == null and a.deep_time > 8.0:
+		if a.is_land_animal() and t == TerrainQuery.DEEP and a.grapple == null and a.deep_time > 8.0:
 			bad.append("herbivore %d stuck in deep water" % a.entity_id)
 		for v in [a.hp, a.stamina, a.hunger, a.thirst, a.fatigue, a.global_position.x, a.global_position.y]:
 			if is_nan(v) or is_inf(v):
