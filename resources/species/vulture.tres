@@ -31,4 +31,4 @@ takeoff_time = 0.25
 landing_time = 0.35
 color = &"muted"
 carcass_sight = 48.0
-carcass_sight_air = 96.0
+carcass_sight_air = 110.0

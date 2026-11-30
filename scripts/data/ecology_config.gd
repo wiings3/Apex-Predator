@@ -56,7 +56,7 @@ extends Resource
 	# trial species (Species Spec 7; proposed values, need approval for standard runs)
 	"heron": [0.18, 0.0, 0.14, 3.0, 0.0],
 	"bigfish": [0.24, 0.0, 0.14, 3.0, 0.0],
-	"vulture": [0.07, 0.0, 0.10, 3.0, 0.0],
+	"vulture": [0.045, 0.0, 0.10, 3.0, 0.0],   # vultures fast for days between carcasses
 	"hyena": [0.30, 0.35, 0.16, 3.5, 0.0],
 	"lion": [0.26, 0.30, 0.20, 3.5, 0.0],
 	"hippo": [0.22, 0.0, 0.12, 3.0, 4.0],

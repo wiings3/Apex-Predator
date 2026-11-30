@@ -79,7 +79,7 @@ sp("leopard", "Leopard", "leopard", "carnivore", "land", 60, 0.32, 9, 2.0, 15, (
 sp("cheetah", "Cheetah", "cheetah", "carnivore", "land", 50, 0.46, 7, 1.5, 15, (2, 5), 80, 12, {"SAVANNA": 4, "DESERT": 1}, "solitary", (1, 1), thirst=0.1, sense=16, breed="any",
    prey={"gazelle": "", "warthog": "", "oryx": "juv", "wildebeest": "juv", "ostrich": "juv", "ibex": "", "jackal": "", "baboon": "juv"}, cost=0.1)
 sp("hyena", "Hyena", "hyena", "carnivore", "land", 60, spd("hyena", 0.3), 9, 2.0, 18, (1, 3), 80, 26, {"SAVANNA": 3, "WOODLAND": 1, "DESERT": 0.5}, "pack", (3, 8), thirst=0.12, sense=13, breed="any",
-   prey={"gazelle": "", "zebra": "", "wildebeest": "", "warthog": "", "oryx": "", "buffalo": "juv", "ostrich": "juv"}, scav=True, cost=0.09)
+   prey={"gazelle": "", "zebra": "", "wildebeest": "", "warthog": "", "oryx": "", "buffalo": "juv", "ostrich": ""}, scav=True, cost=0.09)
 sp("wilddog", "Wild dog", "wilddog", "carnivore", "land", 25, 0.36, 6, 1.2, 12, (2, 7), 70, 16, {"SAVANNA": 2, "WOODLAND": 2}, "pack", (4, 10), thirst=0.12, sense=13, breed="any",
    prey={"gazelle": "", "wildebeest": "", "zebra": "juv", "warthog": "", "oryx": "", "ibex": ""}, cost=0.11)
 sp("jackal", "Jackal", "jackal", "omnivore", "land", 10, 0.3, 5, 1.0, 10, (2, 5), 60, 22, {"SAVANNA": 2, "DESERT": 2, "WOODLAND": 1}, "pair", (1, 2), 0.02, 0.1, 11, breed="any",

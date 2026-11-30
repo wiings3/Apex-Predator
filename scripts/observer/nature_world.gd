@@ -251,10 +251,17 @@ func lineage(id: int) -> Dictionary:
 		if sim.slot_of.has(c):
 			desc_alive += 1
 		q.append_array(sim.kids.get(c, []))
-	return {"founder": sim.r_founder[id] == 1, "generation": sim.r_gen[id], "mother": m, "father": f,
+	return {"founder": sim.r_founder[id] == 1, "immigrant": sim.r_founder[id] == 2, "generation": sim.r_gen[id], "mother": m, "father": f,
 		"grandparents": [sim.r_mother[m] if m > 0 else 0, sim.r_father[m] if m > 0 else 0, sim.r_mother[f] if f > 0 else 0, sim.r_father[f] if f > 0 else 0],
 		"children": ch, "children_alive": living, "descendants": desc, "descendants_alive": desc_alive,
-		"born": sim.r_birth[id], "born_region": land.regions[sim.r_region[id]]["name"] if sim.r_region[id] >= 0 else ""}
+		"born": sim.r_birth[id], "born_arrived": _arrival_day(id), "born_region": land.regions[sim.r_region[id]]["name"] if sim.r_region[id] >= 0 else ""}
+
+
+func _arrival_day(id: int) -> float:
+	for e in sim.hist.get(id, []):
+		if e["kind"] == "arrival":
+			return e["t"]
+	return sim.r_birth[id]
 
 
 ## BBCode lineage block for the inspector; [url=id] links select that animal.
@@ -266,13 +273,18 @@ func lineage_text(id: int, muted: String, light: String) -> String:
 	var lab = func(k): return "[color=#%s]%s[/color]  " % [muted, k]
 	if L["founder"]:
 		out.append(lab.call("Origin") + "founder, present when the world began")
+	elif L["immigrant"]:
+		out.append(lab.call("Origin") + "arrived from beyond the map edge %s; parents unknown" % format_time(L["born_arrived"]))
 	else:
 		out.append(lab.call("Born") + "%s in %s" % [format_time(L["born"]), L["born_region"]])
 	out.append(lab.call("Generation") + str(L["generation"]))
-	if not L["founder"]:
+	if not L["founder"] and not L["immigrant"]:
 		out.append(lab.call("Mother") + _link(L["mother"]))
 		out.append(lab.call("Father") + (_link(L["father"]) if L["father"] > 0 else "unknown"))
-		var gp = L["grandparents"].filter(func(v): return v > 0)
+		var gp = []
+		for v in L["grandparents"]:
+			if v > 0 and not gp.has(v):
+				gp.append(v)
 		if gp.size() > 0:
 			out.append(lab.call("Grandparents") + ", ".join(gp.map(func(v): return _link(v))))
 	var ch: Array = L["children"]

@@ -136,6 +136,7 @@ const HIST_CAP := 60
 # ---- groups
 var g_leader: Dictionary = {}              # group id -> leader id
 var next_group: int = 1
+var g_moved: Dictionary = {}               # group id -> day its last migration was reported
 
 # ---- carcasses
 var carc: Array = []                       # {id (dead animal), sp, x, y, meat, mass, day}
@@ -550,7 +551,12 @@ func _think(s: int) -> void:
 		a_region[s] = rg
 		if p_social[si] != 3 and (a_group[s] == 0 or g_leader.get(a_group[s], 0) == a_id[s]):
 			var gn = _group_size(a_group[s]) if a_group[s] > 0 else 1
-			_commit("moved", "%s entered %s" % [name_of(a_id[s]), land.regions[rg]["name"]], [a_id[s]], gn >= 6 and p_hab[si] != HB.WATER, {"group_n": gn})
+			# a big herd moving between regions makes the chronicle, at most every 20 days
+			var big = gn >= 10 and p_hab[si] != HB.WATER and day_f() - float(g_moved.get(a_group[s], -1e9)) >= 20.0
+			if big:
+				g_moved[a_group[s]] = day_f()
+			var txt = "%s led a herd of %d into %s" % [name_of(a_id[s]), gn, land.regions[rg]["name"]] if gn > 1 else "%s entered %s" % [name_of(a_id[s]), land.regions[rg]["name"]]
+			_commit("moved", txt, [a_id[s]], big, {"group_n": gn})
 	# fire nearby: everyone runs from it
 	if not land.fires.is_empty() and _fire_near(x, y, 3):
 		_flee_from(s, _fire_center(x, y, 3), 10)
@@ -1096,7 +1102,7 @@ func _try_mate(s: int) -> void:
 	var best = -1
 	var bd = INF
 	for o in _near(a_x[s], a_y[s], maxf(4.0, p_sense[si] * 0.8)):
-		if a_sp[o] == si and a_sex[o] == 1 and not _is_juvenile(o) and a_health[o] > 0.4:
+		if a_sp[o] == si and a_sex[o] == 1 and not _is_juvenile(o) and a_health[o] > 0.4 and not _close_kin(a_id[s], a_id[o]):
 			var d = Vector2(a_x[o] - a_x[s], a_y[o] - a_y[s]).length_squared()
 			if d < bd:
 				bd = d
@@ -1106,6 +1112,15 @@ func _try_mate(s: int) -> void:
 	a_preg[s] = p_gest[si]
 	a_mate[s] = a_id[best]
 	_commit("mate", "%s mated with %s" % [name_of(a_id[s]), name_of(a_id[best])], [a_id[s], a_id[best]], false)
+
+
+## Parent / offspring or siblings (shared mother or father): animals avoid them as mates.
+func _close_kin(a: int, b: int) -> bool:
+	var ma = r_mother[a]
+	var fa = r_father[a]
+	var mb = r_mother[b]
+	var fb = r_father[b]
+	return ma == b or fa == b or mb == a or fb == a or (ma > 0 and ma == mb) or (fa > 0 and fa == fb)
 
 
 # ---- idle: herds follow their leader, territorial animals keep to their range
@@ -1672,11 +1687,59 @@ func _daily() -> void:
 			if a_alive[s] == 1 and a_carc[s] >= 0:
 				a_carc[s] = remap.get(a_carc[s], -1)
 	var day_i = int(d)
+	_immigration()
 	if day_i % 5 == 0:
 		_count_pop()
 		_sample_pop()
 	if day_i % (cfg.days_per_year / 4) == 0 and day_i > 0:
 		_season_summary()
+
+
+## The map is a window onto a larger land. When a species has become scarce here,
+## a few animals occasionally wander in across the map edge where their habitat
+## reaches it. They are recorded as immigrants with unknown parents (no invented
+## lineage), and their arrival is a committed event.
+func _immigration() -> void:
+	for si in S:
+		var base = float(sdata[si]["founders"]) * cfg.start_density
+		if float(pop[si]) >= base * 0.2 or rng_life.randf() > 0.06:
+			continue
+		var r = rng_life
+		var spot = Vector2(-1, -1)
+		var best_w = 0.0
+		for t in 32:
+			var side = r.randi() % 4
+			var u = r.randi_range(1, land.W - 2)
+			var x = [1, land.W - 2, u, u][side]
+			var y = [u, u, 1, land.H - 2][side]
+			if not _valid_home(si, x, y):
+				continue
+			var bw = biome_w[si][land.biome[y * land.W + x]] * r.randf()
+			if bw > best_w:
+				best_w = bw
+				spot = Vector2(x + 0.5, y + 0.5)
+		if spot.x < 0:
+			continue
+		var gmin = int(sdata[si]["group"][0])
+		var gmax = int(sdata[si]["group"][1])
+		var gsize = clampi(r.randi_range(gmin, gmax), 2, 6)
+		var gid = next_group if p_social[si] in [1, 2, 3] else 0
+		if gid > 0:
+			next_group += 1
+		var ids = []
+		for k in gsize:
+			var age = r.randf_range(p_mature[si], p_life[si] * 0.5)
+			var g = Vector3(1.0 + r.randfn(0, 0.03), 1.0 + r.randfn(0, 0.03), 1.0 + r.randfn(0, 0.03))
+			var id = _spawn(si, spot.x + r.randf_range(-1.0, 1.0), spot.y + r.randf_range(-1.0, 1.0), k % 2, age, 0, 0, 1, gid, g)
+			r_founder[id] = 2
+			if gid > 0 and k == 0:
+				g_leader[gid] = id
+			ids.append(id)
+			pop[si] += 1
+		if extinct[si] == 1:
+			extinct[si] = 0
+		var nm = sdata[si]["name"].to_lower()
+		_commit("arrival", "%d %s%s arrived from beyond the map edge into %s" % [gsize, nm, "" if nm.ends_with("s") or nm.ends_with("fish") else "s", land.region_name(_tile(spot.x, spot.y))], ids, true, {"sp": si})
 
 
 func _give_birth(s: int) -> void:

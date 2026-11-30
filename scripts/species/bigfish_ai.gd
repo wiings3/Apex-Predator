@@ -9,6 +9,7 @@ extends WildAI
 const SHALLOW_MARGIN := 7.0      # px from the bank where a big fish will not strike
 const PURSUIT_START := 34.0      # px: begin the committed burst
 const BURST_MULT := 1.35         # burst speed over cruise (needs approval with the stats)
+const NARROW_DEEP := 10.0        # px: channels with less deep water than this are not patrolled or chased into
 var patrol: Vector2 = Vector2.INF
 var patrol_t: float = 0.0
 
@@ -29,6 +30,8 @@ func _bank_gap(q: Vector2) -> float:
 
 func _hunt_extra() -> String:
 	if h_target and _bank_gap(h_last) < SHALLOW_MARGIN - 2.0:
+		return "shallows"
+	if h_target and (TerrainQuery.deep_half(h_last.y) < NARROW_DEEP or _bank_gap(a.global_position) < 3.0):
 		return "shallows"
 	if h_target and a.global_position.distance_to(h_last) > 140.0:
 		return "too_far"
@@ -106,6 +109,8 @@ func _pick_patrol() -> Vector2:
 		var q = Vector2(TerrainQuery.center_x(y) + a.ai_rng.randf_range(-0.5, 0.5) * TerrainQuery.wet_half(y), y)
 		if not SpeciesKit.terrain_ok(a, q):
 			continue
+		if TerrainQuery.deep_half(y) < NARROW_DEEP:
+			continue                 # narrow channels strand big fish; keep to wider water
 		var sc = -q.distance_to(a.global_position) / 60.0 - EcoMemory.risk_at(a, q) * 20.0
 		for f in seen:
 			if (f as Vector2).distance_to(q) < 50.0:
