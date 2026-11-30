@@ -62,6 +62,7 @@ godot --headless --editor --quit                 # first time only: import asset
 godot --headless --script res://tests/run_tests.gd          # 138 automated checks (U01-U02, T01-T24 subset)
 godot --headless --script res://tests/eco_tests.gd          # 88 living-ecosystem checks (E01-E24)
 godot --headless --script res://tests/presentation_tests.gd # 56 experience/readability checks (P01-P22)
+godot --headless --script res://tests/lunge_tests.gd        # player lunge feel checks
 godot --headless --script res://tests/soak.gd -- out 30 101 202   # ecosystem soak: CSV/JSONL/summary per seed
 godot --headless --script res://tests/bot_run.gd -- 1 20 boss   # normal-input bot playthrough, seed 1, max 20 min
 godot --headless --script res://tests/sim_smoke.gd -- park      # 2-minute ecosystem run with the player parked

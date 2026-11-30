@@ -123,3 +123,25 @@ These are proposed values for approval, set against the current build. The vultu
 | Prey of | crocs only while grounded (normal bite rules); immune while airborne | – |
 
 Heron and hippo would follow one at a time, each with its own approval.
+
+## Playtest fix: player lunge (after Tyler's feedback "inconsistent and bad to use")
+
+What the measurements showed (`tests/lunge_tests.gd`, deep water, juvenile; reach = distance travelled when the bite lands):
+
+| LMB after RMB | Before | After |
+|---|---|---|
+| 0 ms (same tick) | bite at 0.12 s, **0 px** (dash cancelled) | bite at 0.23 s, 52.6 px |
+| 33 ms | 29.9 px | 52.6 px |
+| 67 ms | 41.3 px | 52.6 px |
+| 100 ms | 48.9 px | 52.8 px |
+| 217 / 250 / 300 ms | **no bite** ("Recovering") | 0.35 s / 0.38 s / 0.57 s (buffered) |
+| aim north while facing east | dashes **east** (body facing) | dashes north (cursor) |
+
+What changed (player only; NPC telegraph and lunge logic untouched):
+
+1. **The lunge goes toward the cursor at the press.** Before, it went along the body's current facing, which lags behind the cursor at 390–620°/s. The MVP spec contradicts itself here: its controls table says "lunge toward aim", and §4.2 says "actual facing". I chose aim.
+2. **Lunge-bite no longer cancels the dash.** LMB during the dash queues the bite. The bite starts as soon as something enters the bite zone, or else the windup is timed to end exactly as the dash ends, with momentum carried through. The same input always gives the same reach.
+3. **Late-click grace.** A bite pressed up to 0.10 s after the dash ends still counts as the lunge-bite, instead of hitting the 0.22 s lunge recovery.
+4. **Short input buffer (0.15 s).** A bite or lunge pressed just before recovery or lunge cooldown ends fires on the first legal tick, once. This replaces the "Recovering" or "Lunge 0.1" message with a dropped press. The buffer never repeats an action. This is a deviation from MVP §5.2 "no automatic queued attacks": only a single press is buffered, never a held button.
+
+Unchanged: stamina costs, damage, bite geometry and arc, lunge speed, duration and cooldown, recovery lengths, and everything NPCs do. Bot playthrough (seed 1) still wins at 393 s. All suites pass: core 138, ecosystem 88, presentation 56, lunge 6.

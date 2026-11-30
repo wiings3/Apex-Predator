@@ -145,7 +145,15 @@ func request_submerge_toggle() -> bool:
 	return true
 
 
-func request_lunge(target: Animal = null) -> bool:
+## Player lunge-bite flow (playtest fix): LMB during a lunge queues the bite instead of
+## cancelling the dash. The bite starts the moment a target enters the bite zone, or so
+## that its windup ends exactly as the dash ends (full reach, momentum carried).
+var bite_queued: bool = false
+var lunge_carry: Vector2 = Vector2.ZERO
+var carry_time: float = 0.0
+
+
+func request_lunge(target: Animal = null, heading: float = NAN) -> bool:
 	if act != Act.FREE:
 		if act == Act.BITE_RECOVERY or act == Act.BITE_WINDUP:
 			_fail("Recovering")
@@ -157,7 +165,13 @@ func request_lunge(target: Animal = null) -> bool:
 		_fail("Exhausted")
 		return false
 	lunge_heading = facing
+	if is_player and not is_nan(heading):
+		# the lunge goes where the player aims at the press, not where the body has
+		# turned to so far (MVP controls table: "lunge toward aim")
+		lunge_heading = heading
+		facing = heading
 	lunge_target = target
+	bite_queued = false
 	if is_player:
 		_commit_lunge()
 	else:
@@ -181,7 +195,12 @@ func _commit_lunge() -> void:
 		eco.add_cue(&"splash", global_position, eco.eco_cfg.cue_splash_range, entity_id)
 
 
+const LATE_BITE_GRACE := 0.10   # player: a bite pressed just after the dash still counts as the lunge-bite
+
+
 func request_bite(desire_grapple: bool) -> bool:
+	if is_player and act == Act.BITE_RECOVERY and recovery_kind == &"lunge" and act_time <= LATE_BITE_GRACE:
+		return _start_bite(desire_grapple)
 	if act != Act.FREE and act != Act.LUNGE:
 		if act == Act.BITE_RECOVERY:
 			_fail("Recovering")
@@ -191,7 +210,28 @@ func request_bite(desire_grapple: bool) -> bool:
 		return false
 	if not is_player and since_bite_start < 0.9:
 		return false
+	if is_player and act == Act.LUNGE and not bite_queued:
+		var remaining = act_duration - act_time
+		if remaining > bite_windup_time() and CombatResolver.bite_query(self) == null:
+			bite_queued = true
+			grapple_desire = desire_grapple
+			return true
+	return _start_bite(desire_grapple)
+
+
+func _start_bite(desire_grapple: bool) -> bool:
+	if stamina < cfg.bite_cost:
+		_fail("Exhausted")
+		bite_queued = false
+		return false
 	bite_from_lunge = act == Act.LUNGE
+	lunge_carry = Vector2.ZERO
+	carry_time = 0.0
+	if is_player and bite_from_lunge and override_velocity != null and CombatResolver.bite_query(self) == null:
+		# nothing in reach yet: keep the dash going through the windup
+		lunge_carry = override_velocity
+		carry_time = minf(act_duration - act_time, bite_windup_time())
+	bite_queued = false
 	spend_stamina(cfg.bite_cost)
 	grapple_desire = desire_grapple
 	since_bite_start = 0.0
@@ -336,6 +376,11 @@ func tick_action(dt: float) -> void:
 			facing = lunge_heading
 			var spd = terrain_max_speed(false) * act_value(&"lunge_speed_mult", cfg.lunge_speed_mult)
 			override_velocity = Vector2.from_angle(lunge_heading) * spd
+			if is_player and bite_queued:
+				var remaining = act_duration - act_time
+				if remaining <= bite_windup_time() or CombatResolver.bite_query(self) != null:
+					_start_bite(grapple_desire)
+					return
 			if not is_player:
 				var trigger = act_time >= act_duration * cfg.npc_lunge_bite_fraction
 				if not trigger and lunge_target and lunge_target.alive and CombatResolver.bite_query(self) == lunge_target:
@@ -351,6 +396,10 @@ func tick_action(dt: float) -> void:
 		Act.BITE_WINDUP:
 			facing_locked = true
 			move_mult = cfg.windup_move_mult
+			if carry_time > 0.0 and act_time < carry_time:
+				override_velocity = lunge_carry
+			else:
+				override_velocity = null
 			if act_time >= act_duration:
 				_resolve_bite()
 		Act.BITE_RECOVERY:
