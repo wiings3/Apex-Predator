@@ -115,6 +115,16 @@ NPCs have needs (hunger, thirst, fatigue, fear), memory and utility AI. Grass, a
 
 Animals show what they are actually doing through movement and pose (grazing, drinking, resting, fleeing, struggling, limping). Small one-colour symbols mark real moments (`!` alarm, `+` injury, chevrons for a contest or growth). **Tab** opens a short log of what you have seen, and **Q** inspects the animal under the cursor (only what you have observed). Tracks, wakes, wound marks and remains linger for a while. Quiet wildlife sounds and a soft river bed play on their own buses. Cue level, activity log and volumes are in the pause menu. See `EXPERIENCE_REPORT.md`.
 
+## Observer mode (glyph renderer)
+
+A read-only, omniscient view of the same ecosystem drawn as coloured symbolic glyphs on black (Natural History Sandbox visual spec v1.0). Open it from the main menu with **Observe World**, or run `godot --path . -- --observer [--seed=N]`. `-- --fixture` opens the clearly labelled SYNTHETIC 256×256 drought/stress fixture instead. Pan with WASD or a middle-drag, zoom with the wheel, click to inspect, press F to follow, Space or 1/2/3 to set speed, V to cycle overlays, and Esc to back out. The observer never writes to the simulation; `tests/observer_tests.gd` checks that the state is identical with it on or off. See `docs/observer/OBSERVER_REPORT.md`. The pre-observer game is preserved on branch `original-1bit`.
+
+```sh
+godot --headless --script res://tests/observer_tests.gd                      # observer acceptance checks
+xvfb-run godot --rendering-driver opengl3 --resolution 1920x1080 --script res://tests/observer_bench.gd   # stress fixture
+xvfb-run godot --rendering-driver opengl3 --resolution 1280x720 --script res://tests/observer_capture.gd -- /tmp/obs
+```
+
 ## Known limitations / deviations
 
 - **Movement integration.** Bodies are `CharacterBody2D`, but motion is integrated directly (position += velocity·dt, clamped to world bounds) instead of `move_and_collide`. The MVP map has no static obstacles inside the world, so the observable behaviour is the same, and it keeps the simulation deterministic and testable headless.

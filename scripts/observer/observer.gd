@@ -1,0 +1,725 @@
+extends Control
+## Observer mode (Natural History Sandbox visual spec): an omniscient, read-only view
+## of the existing ecosystem through the glyph renderer. The observer never writes to
+## the simulation: camera, selection, follow, overlays and event filters change only
+## what is drawn. Time controls only decide how many fixed 60 Hz ticks run per frame.
+##
+## Launch: main menu "Observe World", or `godot --path . -- --observer [--seed=N]`,
+## or `-- --fixture` for the SYNTHETIC 256x256 drought / stress fixture.
+
+const RUN_WORLD := "res://scenes/world/run_world.tscn"
+const MAIN := "res://scenes/main.tscn"
+const SPEEDS := [1, 5, 20]
+const SIM_BUDGET_MS := 12.0        # wall time per frame the simulation may use
+const PAN_SPEED := 720.0           # view px per second (keyboard)
+const FEED_LINES_COLLAPSED := 2
+const FEED_LINES_EXPANDED := 9
+
+var cat: GlyphCatalog = preload("res://resources/observer/glyph_catalog.tres")
+var world: ObsWorld = null
+var map: GlyphMap = null
+var init: WorldInit = null
+var eco = null
+var ui_scale: int = 2
+var fixture_mode: bool = false
+var seed_text: String = ""
+
+var speed: int = 1
+var paused: bool = false
+var tick_acc: float = 0.0
+var tick_ms_ema: float = 0.0
+var speed_ok: Array = [true, true, true]
+var _rate_ticks: int = 0
+var _rate_time: float = 0.0
+var achieved: float = 0.0
+
+var selected_id: int = 0
+var selected_tile := Vector2i(-1, -1)
+var following: bool = false
+var feed_expanded: bool = false
+var feed: Array = []
+var _drag: bool = false
+var _drag_from: Vector2
+var _cam_from: Vector2
+var _insp_acc: float = 0.0
+var _terrain_acc: float = 0.0
+var _saved_scale: Array = []
+var notice: String = ""            # e.g. "#48 died: follow stopped"
+var view_names: Array = []         # [""] + overlay keys
+var species_i: int = 0
+var frame_ms: Array = []           # benchmark samples
+var _initial_zoom: bool = false
+var offline: bool = false           # recordings / tests: run every requested tick, no wall-clock budget
+
+
+func _enter_tree() -> void:
+	# The original game renders at 640x360 scaled up; the observer draws at native
+	# window resolution with its own integer map zoom and UI scale. Restored on exit.
+	var r = get_tree().root
+	_saved_scale = [r.content_scale_mode, r.content_scale_aspect, r.content_scale_size, r.content_scale_stretch]
+	r.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
+
+
+func _exit_tree() -> void:
+	if get_viewport().size_changed.is_connected(_apply_ui_scale):
+		get_viewport().size_changed.disconnect(_apply_ui_scale)
+	var r = get_tree().root
+	if _saved_scale.size() == 4:
+		r.content_scale_mode = _saved_scale[0]
+		r.content_scale_aspect = _saved_scale[1]
+		r.content_scale_size = _saved_scale[2]
+		r.content_scale_stretch = _saved_scale[3]
+
+
+func _ready() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg == "--fixture":
+			fixture_mode = true
+		elif arg.begins_with("--seed="):
+			seed_text = WorldSeed.parse(arg.substr(7))
+	if has_meta("fixture"):
+		fixture_mode = bool(get_meta("fixture"))
+	if has_meta("seed"):
+		seed_text = String(get_meta("seed"))
+	_apply_ui_scale()
+	get_viewport().size_changed.connect(_apply_ui_scale)
+	_wire()
+	if fixture_mode:
+		_start_world(SyntheticWorld.new(seed_text if seed_text != "" else "8472"))
+	else:
+		if seed_text == "":
+			seed_text = WorldSeed.random_seed()
+		init = WorldInit.new(seed_text, true, load("res://resources/balance/world_gen.tres"), self, load(RUN_WORLD))
+		init.presentation_enabled = false
+		%Loading.visible = true
+		%Loading.text = "GENERATING WORLD  SEED %s" % seed_text
+
+
+func _wire() -> void:
+	%PauseBtn.pressed.connect(func(): set_paused(not paused))
+	%Speed1.pressed.connect(func(): set_speed(1))
+	%Speed5.pressed.connect(func(): set_speed(5))
+	%Speed20.pressed.connect(func(): set_speed(20))
+	%FollowBtn.pressed.connect(toggle_follow)
+	%CloseBtn.pressed.connect(clear_selection)
+	%ResumeBtn.pressed.connect(func(): %Menu.visible = false)
+	%MainMenuBtn.pressed.connect(func(): get_tree().change_scene_to_file(MAIN))
+	%QuitBtn.pressed.connect(func(): get_tree().quit())
+	%FixtureBtn.pressed.connect(_toggle_drought)
+	%SpeciesBtn.pressed.connect(func(): cycle_species(1))
+	%WildlifeBtn.pressed.connect(toggle_wildlife)
+	%MapView.gui_input.connect(_on_map_input)
+	%MapView.resized.connect(func(): if map: _sync_view_size())
+
+
+## UI scale is separate from map zoom: 2x at 720p, 3x at 1080p (14 / 21 px caps).
+func _apply_ui_scale() -> void:
+	var vh = get_viewport_rect().size.y
+	ui_scale = 3 if vh >= 1000 else (2 if vh >= 600 else 1)
+	theme = ObserverTheme.make(cat, ui_scale)
+	%Inspector.custom_minimum_size = Vector2(190 * ui_scale, 0)
+	%Chooser.custom_minimum_size = Vector2(0, 0)
+
+
+func _start_world(w: ObsWorld) -> void:
+	world = w
+	%Loading.visible = false
+	map = GlyphMap.new()
+	map.name = "Map"
+	%MapView.add_child(map)
+	map.setup(world, cat)
+	_initial_zoom = true
+	world.event_committed.connect(_on_event)
+	for e in world.chronicle():
+		feed.append(e)
+	%SeedLabel.text = "SEED %s" % world.seed_text
+	%SourceLabel.text = world.title
+	%SourceLabel.add_theme_color_override("font_color", cat.pal("alert") if world.synthetic else cat.pal("rock"))
+	%FixtureBtn.visible = world.synthetic
+	view_names = [""] + world.overlays().keys()
+	var keys = world.species_keys()
+	species_i = 0
+	map.overlay_species = keys[0] if keys.size() > 0 else ""
+	_build_view_buttons()
+	_refresh_feed()
+	_refresh_speed_buttons()
+
+
+func _sync_view_size() -> void:
+	map.view_size = %MapView.size
+	map.clamp_cam()
+
+
+# ---------------------------------------------------------------- frame
+func _process(dt: float) -> void:
+	var t0 = Time.get_ticks_usec()
+	if world == null:
+		if init:
+			var st = ObserverBoot.step(init, 30.0)
+			if st == WorldInit.WARMUP and init.world:
+				eco = init.world
+				eco.visible = false            # original sprite nodes are never drawn here
+				_start_world(LiveWorld.new(eco))
+			elif st == WorldInit.FAILED:
+				%Loading.text = init.retry_note
+		return
+	if _initial_zoom:
+		if %MapView.size.x < 8.0:
+			return
+		_initial_zoom = false
+		_sync_view_size()
+		# large worlds open on the fit-to-world aggregate view, the river world at 2x
+		map.set_zoom_level(0 if map.fit_k() > 2 else 2, map.view_size * 0.5)
+	if map.view_size != %MapView.size:
+		_sync_view_size()
+	_run_sim(dt)
+	_terrain_acc += dt
+	if _terrain_acc >= 0.2:
+		_terrain_acc = 0.0
+		world.refresh_terrain()
+	world.snapshot()
+	_update_follow()
+	_keyboard_pan(dt)
+	map.selected_id = selected_id
+	map.selected_tile = selected_tile
+	map.refresh(dt)
+	_insp_acc += dt
+	if _insp_acc >= 0.25:
+		_insp_acc = 0.0
+		_refresh_inspector()
+	_refresh_top()
+	frame_ms.append((Time.get_ticks_usec() - t0) / 1000.0)
+	if frame_ms.size() > 600:
+		frame_ms.pop_front()
+
+
+## Fixed-step time control. The tick size never changes; when the machine cannot run
+## the requested number of ticks inside the frame budget the backlog is dropped
+## (simulation runs slower than requested) and the achieved rate is shown.
+func _run_sim(dt: float) -> void:
+	_rate_time += dt
+	if _rate_time >= 1.0:
+		achieved = _rate_ticks / _rate_time / world.ticks_per_second()
+		_rate_ticks = 0
+		_rate_time = 0.0
+		_update_speed_availability()
+	if paused:
+		tick_acc = 0.0
+		return
+	tick_acc += minf(dt, 0.1) * speed * world.ticks_per_second()
+	var n = int(tick_acc)
+	if n <= 0:
+		return
+	tick_acc -= n
+	var t_end = Time.get_ticks_usec() + int(SIM_BUDGET_MS * 1000.0)
+	var done = 0
+	while done < n:
+		var t1 = Time.get_ticks_usec()
+		world.advance(1)
+		done += 1
+		var ms = (Time.get_ticks_usec() - t1) / 1000.0
+		tick_ms_ema = ms if tick_ms_ema == 0.0 else lerpf(tick_ms_ema, ms, 0.05)
+		if Time.get_ticks_usec() >= t_end and not offline:
+			break
+	if done < n:
+		tick_acc = 0.0
+	_rate_ticks += done
+
+
+## A speed is offered only if this machine can run it inside the frame budget,
+## measured from the actual cost of a tick (with hysteresis).
+func _update_speed_availability() -> void:
+	if tick_ms_ema <= 0.0 or offline:
+		return
+	var max_speed = SIM_BUDGET_MS * 60.0 / (tick_ms_ema * world.ticks_per_second())
+	for i in SPEEDS.size():
+		var s = float(SPEEDS[i])
+		if speed_ok[i] and max_speed < s * 0.8 and s > 1.0:
+			speed_ok[i] = false
+		elif not speed_ok[i] and max_speed > s * 1.1:
+			speed_ok[i] = true
+	if not speed_ok[SPEEDS.find(speed)]:
+		for i in range(SPEEDS.size() - 1, -1, -1):
+			if speed_ok[i] and SPEEDS[i] < speed:
+				speed = SPEEDS[i]
+				break
+	_refresh_speed_buttons()
+
+
+func max_speed_estimate() -> float:
+	return SIM_BUDGET_MS * 60.0 / (maxf(0.001, tick_ms_ema) * world.ticks_per_second()) if tick_ms_ema > 0.0 else 0.0
+
+
+func set_speed(s: int) -> void:
+	var i = SPEEDS.find(s)
+	if i < 0 or not speed_ok[i]:
+		return
+	speed = s
+	paused = false
+	_refresh_speed_buttons()
+
+
+func set_paused(p: bool) -> void:
+	paused = p
+	_refresh_speed_buttons()
+
+
+# ---------------------------------------------------------------- camera
+func _keyboard_pan(dt: float) -> void:
+	if %Menu.visible:
+		return
+	var v = Vector2.ZERO
+	if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT):
+		v.x -= 1
+	if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT):
+		v.x += 1
+	if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP):
+		v.y -= 1
+	if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN):
+		v.y += 1
+	if v != Vector2.ZERO:
+		pan_by(v * PAN_SPEED * dt)
+
+
+## Manual pan in view pixels; exits follow (zooming does not).
+func pan_by(view_px: Vector2) -> void:
+	following = false
+	map.cam += view_px * float(map.agg_k) / float(map.cell_px())
+	map.clamp_cam()
+
+
+func zoom_step(dir: int, anchor: Vector2) -> void:
+	var lvl = map.zoom_level()
+	var lo = 0 if map.fit_k() > 1 else 1
+	var nl = clampi(lvl + dir, lo, 4)
+	if nl == lvl:
+		return
+	map.set_zoom_level(nl, anchor)
+	_refresh_view_row()
+	if following:
+		_update_follow()
+
+
+func go_home() -> void:
+	following = false
+	map.cam = Vector2(world.w, world.h) * 0.5
+	map.clamp_cam()
+
+
+func toggle_follow() -> void:
+	if following:
+		following = false
+	elif selected_id != 0 and world.entity_alive(selected_id):
+		following = true
+		notice = ""
+		_update_follow()
+	_refresh_inspector()
+
+
+func _update_follow() -> void:
+	if not following or selected_id == 0:
+		return
+	var i = world.e_id.find(selected_id)
+	if i < 0:
+		# death or departure: stop tracking, keep the archived record selected
+		following = false
+		var info = world.entity_info(selected_id)
+		notice = "%s %s: follow stopped" % [info.get("species", "Animal"), "died" if info.get("status", "") == "dead" else "left"]
+		_refresh_inspector()
+		return
+	map.cam = Vector2(world.e_tx[i] + 0.5, world.e_ty[i] + 0.5)
+	map.clamp_cam()
+
+
+# ---------------------------------------------------------------- input
+func _on_map_input(ev: InputEvent) -> void:
+	if world == null:
+		return
+	if ev is InputEventMouseButton:
+		var mb: InputEventMouseButton = ev
+		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
+			zoom_step(1, mb.position)
+		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
+			zoom_step(-1, mb.position)
+		elif mb.button_index == MOUSE_BUTTON_MIDDLE:
+			_drag = mb.pressed
+			_drag_from = mb.position
+			_cam_from = map.cam
+			if mb.pressed:
+				following = false
+		elif mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+			%Chooser.visible = false
+			click_at(mb.position, mb.global_position)
+		%MapView.accept_event()
+	elif ev is InputEventMouseMotion and _drag:
+		map.cam = _cam_from - (ev.position - _drag_from) * float(map.agg_k) / float(map.cell_px())
+		map.clamp_cam()
+		%MapView.accept_event()
+
+
+## Selection through world-to-grid conversion. One occupant selects it, several open
+## a chooser, none selects the tile.
+func click_at(view_pos: Vector2, global_pos: Vector2 = Vector2.ZERO) -> void:
+	var t = map.view_to_tile(view_pos)
+	if not world.in_world(t.x, t.y):
+		return
+	var occ = map.occupants_at(t)
+	if occ.size() == 1:
+		select_entity(occ[0])
+	elif occ.size() > 1:
+		_open_chooser(occ, global_pos)
+	else:
+		select_tile(t)
+
+
+func select_entity(id: int) -> void:
+	if id != selected_id:
+		following = false
+	selected_id = id
+	selected_tile = Vector2i(-1, -1)
+	notice = ""
+	%Chooser.visible = false
+	%Inspector.visible = true
+	_refresh_inspector()
+
+
+func select_tile(t: Vector2i) -> void:
+	selected_id = 0
+	following = false
+	selected_tile = t
+	notice = ""
+	%Inspector.visible = true
+	_refresh_inspector()
+
+
+func clear_selection() -> void:
+	selected_id = 0
+	selected_tile = Vector2i(-1, -1)
+	following = false
+	notice = ""
+	%Inspector.visible = false
+
+
+func _open_chooser(ids: Array, at: Vector2) -> void:
+	var box = %ChooserBox
+	for c in box.get_children():
+		c.queue_free()
+	var head = Label.new()
+	head.text = "%d HERE" % ids.size()
+	head.add_theme_color_override("font_color", cat.pal("rock"))
+	box.add_child(head)
+	for id in ids:
+		var info = world.entity_info(id)
+		var act = ""
+		for r in info.get("rows", []):
+			if r[0] == "Activity":
+				act = "  " + r[1]
+		var b = Button.new()
+		b.flat = true
+		b.focus_mode = Control.FOCUS_NONE
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.text = "%s #%d%s" % [info.get("species", "?"), id, act]
+		b.pressed.connect(select_entity.bind(id))
+		box.add_child(b)
+	%Chooser.visible = true
+	%Chooser.reset_size()
+	var vp = get_viewport_rect().size
+	await get_tree().process_frame
+	var sz = %Chooser.size
+	%Chooser.position = Vector2(clampf(at.x + 8, 0, vp.x - sz.x), clampf(at.y + 8, 0, vp.y - sz.y))
+
+
+func _unhandled_input(ev: InputEvent) -> void:
+	if world == null or not (ev is InputEventKey) or not ev.pressed or ev.echo:
+		return
+	var k: int = ev.physical_keycode
+	match k:
+		KEY_ESCAPE:
+			if %Chooser.visible:
+				%Chooser.visible = false
+			elif %Menu.visible:
+				%Menu.visible = false
+			elif following:
+				following = false
+				_refresh_inspector()
+			elif selected_id != 0 or selected_tile.x >= 0:
+				clear_selection()
+			else:
+				%Menu.visible = true
+		KEY_SPACE:
+			set_paused(not paused)
+		KEY_1:
+			set_speed(1)
+		KEY_2:
+			set_speed(5)
+		KEY_3:
+			set_speed(20)
+		KEY_HOME:
+			go_home()
+		KEY_F:
+			toggle_follow()
+		KEY_EQUAL, KEY_KP_ADD:
+			zoom_step(1, map.view_size * 0.5)
+		KEY_MINUS, KEY_KP_SUBTRACT:
+			zoom_step(-1, map.view_size * 0.5)
+		KEY_V:
+			set_view(view_names[(view_names.find(map.overlay) + 1) % view_names.size()])
+		KEY_BRACKETLEFT:
+			cycle_species(-1)
+		KEY_BRACKETRIGHT:
+			cycle_species(1)
+		KEY_TAB:
+			feed_expanded = not feed_expanded
+			_refresh_feed()
+		KEY_L:
+			toggle_wildlife()
+		KEY_T:
+			if world is LiveWorld:
+				world.show_tracks = not world.show_tracks
+		_:
+			return
+	get_viewport().set_input_as_handled()
+
+
+# ---------------------------------------------------------------- views
+func set_view(name: String) -> void:
+	map.set_overlay(name)
+	_refresh_view_row()
+
+
+## Optional wildlife layer. Shown by default only in the natural view at 1x-4x; the
+## aggregate view and analytical overlays show habitat / data unless toggled on.
+func toggle_wildlife() -> void:
+	if map.overlay != "":
+		map.show_wildlife_in_overlay = not map.show_wildlife_in_overlay
+	elif map.agg_k > 1:
+		map.show_wildlife_in_aggregate = not map.show_wildlife_in_aggregate
+	else:
+		map.show_wildlife = not map.show_wildlife
+	_refresh_view_row()
+
+
+func cycle_species(d: int) -> void:
+	var keys = world.species_keys()
+	if keys.is_empty():
+		return
+	species_i = posmod(species_i + d, keys.size())
+	map.overlay_species = keys[species_i]
+	map.set_overlay(map.overlay)
+	_refresh_view_row()
+
+
+func _toggle_drought() -> void:
+	if world is SyntheticWorld:
+		world.set_rain(SyntheticWorld.DROUGHT_RAIN if world.rain_target > 0.7 else 1.0)
+		_refresh_view_row()
+
+
+func _build_view_buttons() -> void:
+	var row = %ViewButtons
+	for c in row.get_children():
+		c.queue_free()
+	for v in view_names:
+		var b = Button.new()
+		b.flat = true
+		b.focus_mode = Control.FOCUS_NONE
+		b.name = "View_" + (v if v != "" else "natural")
+		b.text = "NATURAL" if v == "" else world.overlays()[v]["label"]
+		b.pressed.connect(set_view.bind(v))
+		row.add_child(b)
+	_refresh_view_row()
+
+
+func _refresh_view_row() -> void:
+	var accent = cat.pal("croc")
+	var muted = cat.pal("rock")
+	for b in %ViewButtons.get_children():
+		var v = String(b.name).substr(5)
+		var on = (v == "natural" and map.overlay == "") or v == map.overlay
+		b.add_theme_color_override("font_color", accent if on else muted)
+	var ov = map.overlay
+	%SpeciesBtn.visible = ov == "population"
+	%SpeciesBtn.text = "[%s]" % world.species_label(map.overlay_species).to_upper()
+	%WildlifeBtn.visible = true
+	%WildlifeBtn.add_theme_color_override("font_color", accent if map.wildlife_wanted() else muted)
+	if world is SyntheticWorld:
+		%FixtureBtn.text = "[RAIN %d%%]" % int(round(world.rain_target * 100.0))
+	var lr = %LegendRow
+	for c in lr.get_children():
+		c.queue_free()
+	lr.visible = ov != ""
+	if ov == "":
+		return
+	var info = world.overlays()[ov]
+	for item in info["legend"]:
+		var sw = ColorRect.new()
+		sw.color = cat.pal(item[0])
+		sw.custom_minimum_size = Vector2(8, 8) * ui_scale
+		sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		lr.add_child(sw)
+		var l = Label.new()
+		l.text = item[1]
+		lr.add_child(l)
+	var n = Label.new()
+	n.text = "  " + info["note"]
+	n.add_theme_color_override("font_color", muted)
+	n.clip_text = true
+	n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lr.add_child(n)
+
+
+# ---------------------------------------------------------------- panels
+func _refresh_top() -> void:
+	%TimeLabel.text = "WORLD %s" % world.time_text()
+	var r = "PAUSED" if paused else "%.1fx" % achieved
+	var ms = max_speed_estimate()
+	if not speed_ok[2] and ms > 0.0:
+		r += "  20x needs more CPU (max about %dx here)" % int(ms) if speed_ok[1] else "  5x/20x need more CPU (max about %dx)" % int(ms)
+	%RateLabel.text = r
+
+
+func _refresh_speed_buttons() -> void:
+	var accent = cat.pal("croc")
+	var muted = cat.pal("rock")
+	%PauseBtn.add_theme_color_override("font_color", accent if paused else muted)
+	for i in SPEEDS.size():
+		var b: Button = [%Speed1, %Speed5, %Speed20][i]
+		b.disabled = not speed_ok[i]
+		b.add_theme_color_override("font_color", accent if (SPEEDS[i] == speed and not paused) else muted)
+		b.tooltip_text = "" if speed_ok[i] else "Not available: one tick costs %.2f ms here" % tick_ms_ema
+
+
+func _clock(t: float) -> String:
+	var s = int(floor(t))
+	return "%02d:%02d:%02d" % [s / 3600, (s / 60) % 60, s % 60]
+
+
+func _hex(name: String) -> String:
+	return cat.pal(name).to_html(false)
+
+
+func _refresh_inspector() -> void:
+	if not %Inspector.visible or world == null:
+		return
+	var body = ""
+	var hist_text = ""
+	%InspGlyph.texture = null
+	%FollowBtn.visible = false
+	if selected_id != 0:
+		var info = world.entity_info(selected_id)
+		if info.is_empty():
+			%InspTitle.text = "#%d" % selected_id
+			body = "[color=#%s]No record.[/color]" % _hex("rock")
+		else:
+			var status = String(info.get("status", ""))
+			%InspTitle.text = "%s #%d" % [String(info["species"]).to_upper(), selected_id]
+			%InspGlyph.texture = _glyph_tex(info.get("key", "fallback"))
+			var sub = []
+			if info.get("stage", "") != "":
+				sub.append(String(info["stage"]).to_upper())
+			if status == "dead":
+				sub.append("DECEASED %s" % _clock(info.get("end_t", 0.0)))
+			elif status == "departed":
+				sub.append("LEFT THE AREA %s" % _clock(info.get("end_t", 0.0)))
+			elif status == "synthetic":
+				sub.append("SYNTHETIC")
+			if sub:
+				body += "[color=#%s]%s[/color]\n" % [_hex("alert") if status in ["dead", "departed"] else _hex("light"), "  |  ".join(sub)]
+			if info.has("end_text"):
+				body += "[color=#%s]%s[/color]\n" % [_hex("alert"), info["end_text"]]
+			for r in info.get("rows", []):
+				body += "[color=#%s]%s[/color]  %s\n" % [_hex("rock"), r[0], r[1]]
+			if status in ["dead", "departed"]:
+				body += "[color=#%s]Descendants[/color]  none recorded\n" % _hex("rock")
+			if notice != "":
+				body += "[color=#%s]%s[/color]\n" % [_hex("alert"), notice]
+			%FollowBtn.visible = info.get("alive", false)
+			%FollowBtn.text = "[STOP FOLLOW]" if following else "[FOLLOW]"
+			%FollowBtn.add_theme_color_override("font_color", cat.pal("croc"))
+			var h = world.history(selected_id)
+			hist_text = _history_text(h)
+	elif selected_tile.x >= 0:
+		var ti = world.tile_info(selected_tile.x, selected_tile.y)
+		%InspTitle.text = ti.get("title", "TILE")
+		for r in ti.get("rows", []):
+			body += "[color=#%s]%s[/color]  %s\n" % [_hex("rock"), r[0], r[1]]
+		var occ = map.occupants_at(selected_tile)
+		body += "[color=#%s]Occupants[/color]  %d\n" % [_hex("rock"), occ.size()]
+	%InspBody.text = body.strip_edges()
+	%HistTitle.visible = selected_id != 0 and not world.synthetic
+	%HistBody.visible = %HistTitle.visible
+	%HistBody.text = hist_text
+
+
+const ROUTINE := {"hunt_started": "hunts", "hunt_failed": "hunts abandoned", "bite": "bites", "lunge": "lunges",
+	"drink_completed": "drinks", "drink_interrupted": "drinks interrupted", "alarm": "alarms", "portion_eaten": "meals",
+	"attack_hit": "hits", "grapple": "grapples", "grapple_end": "releases", "yield": "yields", "group_change": "group moves"}
+
+
+## Committed events for the selected ID, newest first, with their real timestamps.
+## Routine actions are summarised as counts over the recorded window; significant
+## events are listed, and consecutive repeats are shown once as "xN".
+func _history_text(h: Array) -> String:
+	if h.is_empty():
+		return "[color=#%s]None recorded yet.[/color]" % _hex("rock")
+	var counts = {}
+	var life = []
+	for e in h:
+		if ROUTINE.has(e["kind"]):
+			counts[ROUTINE[e["kind"]]] = int(counts.get(ROUTINE[e["kind"]], 0)) + 1
+		else:
+			life.append(e)
+	var out = []
+	var i = life.size() - 1
+	while i >= 0 and out.size() < 8:
+		var e = life[i]
+		var n = 1
+		while i - n >= 0 and life[i - n]["text"] == e["text"]:
+			n += 1
+		var col = _hex("alert") if e["kind"] in ["kill", "injured", "territory_lost"] else _hex("light")
+		out.append("[color=#%s]%s[/color]  [color=#%s]%s%s[/color]" % [_hex("rock"), _clock(e["t"]), col, e["text"], "  x%d" % n if n > 1 else ""])
+		i -= n
+	if not counts.is_empty():
+		var parts = []
+		for k in counts:
+			parts.append("%s %d" % [k, counts[k]])
+		out.append("[color=#%s]Routine since %s:[/color] %s" % [_hex("rock"), _clock(h[0]["t"]), ", ".join(parts)])
+	return "\n".join(out)
+
+
+var _glyph_cache: Dictionary = {}
+
+
+func _glyph_tex(key: String) -> Texture2D:
+	if _glyph_cache.has(key):
+		return _glyph_cache[key]
+	var img = cat.atlas.get_image().get_region(Rect2i(cat.src(cat.cell_of(key))))
+	var col = cat.color_of(key)
+	for y in img.get_height():
+		for x in img.get_width():
+			if img.get_pixel(x, y).a > 0.5:
+				img.set_pixel(x, y, col)
+	img.resize(img.get_width() * 2 * ui_scale, img.get_height() * 2 * ui_scale, Image.INTERPOLATE_NEAREST)
+	var t = ImageTexture.create_from_image(img)
+	_glyph_cache[key] = t
+	return t
+
+
+func _on_event(e: Dictionary) -> void:
+	if not e.get("significant", false):
+		return
+	feed.append(e)
+	if feed.size() > 400:
+		feed.pop_front()
+	_refresh_feed()
+
+
+func _refresh_feed() -> void:
+	var n = FEED_LINES_EXPANDED if feed_expanded else FEED_LINES_COLLAPSED
+	var lines = []
+	for i in range(maxi(0, feed.size() - n), feed.size()):
+		var e = feed[i]
+		lines.append("[color=#%s]%s[/color]  %s" % [_hex("rock"), _clock(e["t"]), e["text"]])
+	if lines.is_empty():
+		lines.append("[color=#%s]No significant events yet.[/color]" % _hex("rock"))
+	%Feed.text = "\n".join(lines)

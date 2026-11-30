@@ -1,0 +1,291 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/observer/observer.gd" id="1_obs"]
+
+[node name="Observer" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_obs")
+
+[node name="Bg" type="ColorRect" parent="."]
+mouse_filter = 2
+color = Color(0, 0, 0, 1)
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Root" type="VBoxContainer" parent="."]
+theme_override_constants/separation = 0
+mouse_filter = 2
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="TopBar" type="PanelContainer" parent="Root"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="TopRow" type="HBoxContainer" parent="Root/TopBar"]
+layout_mode = 2
+
+[node name="TimeLabel" type="Label" parent="Root/TopBar/TopRow"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "WORLD 00:00:00"
+
+[node name="SeedLabel" type="Label" parent="Root/TopBar/TopRow"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "SEED -"
+
+[node name="SourceLabel" type="Label" parent="Root/TopBar/TopRow"]
+unique_name_in_owner = true
+layout_mode = 2
+text = ""
+
+[node name="FixtureBtn" type="Button" parent="Root/TopBar/TopRow"]
+unique_name_in_owner = true
+layout_mode = 2
+visible = false
+focus_mode = 0
+flat = true
+text = "[DROUGHT]"
+
+[node name="Spacer" type="Control" parent="Root/TopBar/TopRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="PauseBtn" type="Button" parent="Root/TopBar/TopRow"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+flat = true
+text = "[||]"
+
+[node name="Speed1" type="Button" parent="Root/TopBar/TopRow"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+flat = true
+text = "[1x]"
+
+[node name="Speed5" type="Button" parent="Root/TopBar/TopRow"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+flat = true
+text = "[5x]"
+
+[node name="Speed20" type="Button" parent="Root/TopBar/TopRow"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+flat = true
+text = "[20x]"
+
+[node name="RateLabel" type="Label" parent="Root/TopBar/TopRow"]
+unique_name_in_owner = true
+layout_mode = 2
+text = ""
+
+[node name="Middle" type="HBoxContainer" parent="Root"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 0
+
+[node name="MapView" type="Control" parent="Root/Middle"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+clip_contents = true
+focus_mode = 1
+
+[node name="Inspector" type="PanelContainer" parent="Root/Middle"]
+unique_name_in_owner = true
+layout_mode = 2
+visible = false
+
+[node name="InspScroll" type="ScrollContainer" parent="Root/Middle/Inspector"]
+unique_name_in_owner = true
+layout_mode = 2
+horizontal_scroll_mode = 0
+
+[node name="InspBox" type="VBoxContainer" parent="Root/Middle/Inspector/InspScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="InspTitle" type="Label" parent="Root/Middle/Inspector/InspScroll/InspBox"]
+unique_name_in_owner = true
+layout_mode = 2
+autowrap_mode = 3
+text = ""
+
+[node name="InspGlyph" type="TextureRect" parent="Root/Middle/Inspector/InspScroll/InspBox"]
+unique_name_in_owner = true
+layout_mode = 2
+stretch_mode = 2
+texture_filter = 1
+
+[node name="InspBody" type="RichTextLabel" parent="Root/Middle/Inspector/InspScroll/InspBox"]
+unique_name_in_owner = true
+layout_mode = 2
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+mouse_filter = 2
+
+[node name="InspActions" type="HBoxContainer" parent="Root/Middle/Inspector/InspScroll/InspBox"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="FollowBtn" type="Button" parent="Root/Middle/Inspector/InspScroll/InspBox/InspActions"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+flat = true
+text = "[FOLLOW]"
+
+[node name="CloseBtn" type="Button" parent="Root/Middle/Inspector/InspScroll/InspBox/InspActions"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+flat = true
+text = "[CLOSE]"
+
+[node name="HistTitle" type="Label" parent="Root/Middle/Inspector/InspScroll/InspBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "RECENT LIFE EVENTS"
+
+[node name="HistBody" type="RichTextLabel" parent="Root/Middle/Inspector/InspScroll/InspBox"]
+unique_name_in_owner = true
+layout_mode = 2
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+mouse_filter = 2
+
+[node name="BottomBar" type="PanelContainer" parent="Root"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="BottomBox" type="VBoxContainer" parent="Root/BottomBar"]
+layout_mode = 2
+theme_override_constants/separation = 2
+
+[node name="ViewRow" type="HBoxContainer" parent="Root/BottomBar/BottomBox"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="ViewLabel" type="Label" parent="Root/BottomBar/BottomBox/ViewRow"]
+layout_mode = 2
+text = "VIEW:"
+
+[node name="ViewButtons" type="HBoxContainer" parent="Root/BottomBar/BottomBox/ViewRow"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="SpeciesBtn" type="Button" parent="Root/BottomBar/BottomBox/ViewRow"]
+unique_name_in_owner = true
+layout_mode = 2
+visible = false
+focus_mode = 0
+flat = true
+text = ""
+
+[node name="WildlifeBtn" type="Button" parent="Root/BottomBar/BottomBox/ViewRow"]
+unique_name_in_owner = true
+layout_mode = 2
+visible = false
+focus_mode = 0
+flat = true
+text = "[WILDLIFE]"
+
+[node name="LegendRow" type="HBoxContainer" parent="Root/BottomBar/BottomBox"]
+unique_name_in_owner = true
+layout_mode = 2
+visible = false
+
+[node name="Feed" type="RichTextLabel" parent="Root/BottomBar/BottomBox"]
+unique_name_in_owner = true
+layout_mode = 2
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+mouse_filter = 2
+
+[node name="Chooser" type="PanelContainer" parent="."]
+unique_name_in_owner = true
+visible = false
+layout_mode = 0
+offset_right = 40.0
+offset_bottom = 40.0
+
+[node name="ChooserBox" type="VBoxContainer" parent="Chooser"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Menu" type="PanelContainer" parent="."]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="MenuBox" type="VBoxContainer" parent="Menu"]
+layout_mode = 2
+
+[node name="MenuTitle" type="Label" parent="Menu/MenuBox"]
+layout_mode = 2
+text = "OBSERVER"
+horizontal_alignment = 1
+
+[node name="ResumeBtn" type="Button" parent="Menu/MenuBox"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+flat = true
+text = "[RESUME]"
+
+[node name="MainMenuBtn" type="Button" parent="Menu/MenuBox"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+flat = true
+text = "[MAIN MENU]"
+
+[node name="QuitBtn" type="Button" parent="Menu/MenuBox"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+flat = true
+text = "[QUIT]"
+
+[node name="Loading" type="Label" parent="."]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+grow_horizontal = 2
+grow_vertical = 2
+text = "GENERATING WORLD"
+horizontal_alignment = 1

@@ -44,6 +44,7 @@ func _ready() -> void:
 	menu.start_requested.connect(start_run)
 	menu.seed_requested.connect(func(t): start_seed(t, true))
 	menu.quit_requested.connect(func(): get_tree().quit())
+	menu.observe_requested.connect(go_observer)
 	picker.picked.connect(_on_picked)
 	pause_menu.resume_requested.connect(_resume)
 	pause_menu.restart_requested.connect(start_run)
@@ -77,6 +78,19 @@ func _ready() -> void:
 	loading.new_seed_requested.connect(start_run)
 	loading.retry_requested.connect(func(): start_seed(last_seed, true))
 	go_menu()
+	var args = OS.get_cmdline_user_args()
+	if (args.has("--observer") or args.has("--fixture")) and not Engine.has_meta("observer_launched"):
+		Engine.set_meta("observer_launched", true)
+		go_observer.call_deferred()
+
+
+## Observer mode (Natural History Sandbox visual spec): a separate scene that reads
+## a fresh generated world through the glyph renderer. The run state is left as is.
+func go_observer() -> void:
+	_cancel_init()
+	_free_world()
+	get_tree().paused = false
+	get_tree().change_scene_to_file("res://scenes/observer/observer.tscn")
 
 
 # ---------------------------------------------------------------- lifecycle
