@@ -84,10 +84,10 @@ extends Resource
 @export var entry_gate_dist: float = 32.0
 @export var entry_min_water_reach: float = 120.0
 
-# ---- wildlife roster (Species Instincts Spec 7.1, 11): "baseline" = the approved
-# original community; "expanded" = every implemented trial species; or a comma list
-# of added species ids. Part of the config hash, so it is recorded with the seed.
-@export var roster: String = "baseline"
+# ---- wildlife roster (Species Instincts Spec 7.1, 11): "expanded" = every implemented
+# species (approved for standard runs 2026-11-30); "baseline" = the original community;
+# or a comma list of added species ids. Part of the config hash, recorded with the seed.
+@export var roster: String = "expanded"
 
 # ---- history (6.4)
 @export var chronicle_cap: int = 2048

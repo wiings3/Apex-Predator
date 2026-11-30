@@ -29,11 +29,14 @@ static func clock(t: float) -> String:
 
 
 static func plural(sp: String) -> String:
-	return {"gazelle": "Gazelles", "zebra": "Zebras", "fish": "Fish", "croc": "Crocodiles"}.get(sp, sp.capitalize() + "s")
+	return {"gazelle": "Gazelles", "zebra": "Zebras", "fish": "Fish", "croc": "Crocodiles", "bigfish": "Tigerfish",
+		"monitor": "Monitor lizards", "hippo": "Hippos"}.get(sp, sp.capitalize() + "s")
 
 
 static func one(sp: String) -> String:
-	return {"gazelle": "a gazelle", "zebra": "a zebra", "fish": "a fish", "croc": "a crocodile"}.get(sp, "an animal")
+	return {"gazelle": "a gazelle", "zebra": "a zebra", "fish": "a fish", "croc": "a crocodile", "heron": "a heron",
+		"bigfish": "a tigerfish", "vulture": "a vulture", "hyena": "a hyena", "lion": "a lion", "hippo": "a hippo",
+		"frog": "a frog", "turtle": "a turtle", "warthog": "a warthog", "monitor": "a monitor lizard"}.get(sp, "an animal")
 
 
 func _offer(key: String, text: String, pri: int) -> void:

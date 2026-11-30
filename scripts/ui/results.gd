@@ -74,6 +74,12 @@ func open(victory: bool, eco) -> void:
 	rows.append(["Gazelle eaten", str(pc.get("gazelle", 0))])
 	rows.append(["Zebra eaten", str(pc.get("zebra", 0))])
 	rows.append(["Rivals eaten", str(pc.get("rival_croc", 0))])
+	var other = 0
+	for k in pc.keys():
+		if not String(k) in ["fish", "gazelle", "zebra", "rival_croc"]:
+			other += int(pc[k])
+	if other > 0:
+		rows.append(["Other wildlife eaten", str(other)])
 	rows.append(["Prey killed", str(eco.player_kills)])
 	rows.append(["Dominant croc", "DEFEATED" if victory else ("alive, HP %d/%d" % [roundi(eco.boss.hp), roundi(eco.boss.max_hp)] if eco.boss else "-")])
 	var ad = eco.adaptations.names()

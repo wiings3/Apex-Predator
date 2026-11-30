@@ -1239,6 +1239,7 @@ func monitor_hunts_frog() -> void:
 
 # ================================================================ integration
 func g_integration() -> void:
+	s33_player_encounters()
 	s25_leader_dies()
 	s27_presentation_blind()
 	s31_new_species_body()
@@ -1312,3 +1313,48 @@ func s31_new_species_body() -> void:
 	check("ledger conserved (eaten + left = total)", eaten + left == left0, "eaten %d left %d of %d" % [eaten, left, left0])
 	check("identity history kept for the dead animal", h in w.graveyard or not is_instance_valid(h) or h.alive == false)
 	done(w)
+
+
+
+func s33_player_encounters() -> void:
+	current = "S33"
+	var w = load(RUN_WORLD).instantiate()
+	root.add_child(w)
+	w.roster = "expanded"
+	w.start_run(130, false, false)
+	w.running = false
+	var pl = w.player
+	check("player present in a non-observer run", pl != null and pl.alive)
+	# a hippo warns and then charges a player who crowds it
+	var hp = w.spawn_wild("hippo", pl.global_position + Vector2(pl.radius + 13.0 + 6.0, 0))
+	calm(hp)
+	var hp0 = pl.hp
+	for i in 60 * 4:
+		w.step(DT)
+	var disp = events(w, "display").any(func(e): return e.get("id", -1) == hp.entity_id and e["target"] == pl.entity_id) \
+		or events(w, "charge").any(func(e): return e.get("id", -1) == hp.entity_id and e["target"] == pl.entity_id)
+	check("hippo defends against the player too", disp)
+	hp.global_position = pl.global_position + Vector2(0, 600)
+	# a held hyena bites back at the player
+	var h = w.spawn_wild("hyena", pl.snout_pos() + pl.facing_vec() * 4.0)
+	calm(h)
+	pl.hp = pl.max_hp
+	pl.global_position = h.global_position - pl.facing_vec() * (pl.snout_offset + 3.0)
+	w.grapples.start(pl, h)
+	var hp1 = pl.hp
+	# (a headless run has no held grab button, so the grab is released on the next
+	# input tick; the bite-back is the hyena's own held tick, run once here)
+	h.controller._held_tick(DT)
+	check("held hyena bites back at the player", pl.hp < hp1, "%.1f -> %.1f held %s" % [hp1, pl.hp, h.is_held()])
+	# eating a new species' carcass gives XP from its ledger row
+	var cc_h = null
+	if h.alive:
+		w.grapples.break_all_for(h)
+		CombatResolver.apply_damage(h, 999.0, pl, &"bite")
+	for c in w.carcasses:
+		if c.death_id == h.entity_id:
+			cc_h = c
+	check("new species carcass carries XP for the player", cc_h != null and cc_h.portion_xp() > 0, str(cc_h.portion_xp() if cc_h else -1))
+	w.teardown()
+	root.remove_child(w)
+	w.free()
