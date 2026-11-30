@@ -99,7 +99,9 @@ func _inspect(a: Animal) -> String:
 		if "brain" in ctl and ctl.brain:
 			var b: EcoBrain = ctl.brain
 			var tgt = "-"
-			if b.target is Animal:
+			if typeof(b.target) == TYPE_OBJECT and not is_instance_valid(b.target):
+				tgt = "(gone)"
+			elif b.target is Animal:
 				tgt = "#%d" % b.target.entity_id
 			elif b.target is HabitatMap.Site:
 				tgt = "%s#%d" % [b.target.kind, b.target.id]

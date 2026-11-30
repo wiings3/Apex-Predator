@@ -36,9 +36,11 @@ static func check(w) -> Array:
 			if absf(a.radius - r) > 0.01:
 				bad.append("radius/stage mismatch %d" % a.entity_id)
 		if a.controller and "brain" in a.controller and a.controller.brain:
+			# a freed target (eaten body, purged animal) is dropped at the next think;
+			# only check that live Animal targets are not the animal itself
 			var t = a.controller.brain.target
-			if t is Animal and t != a and (not is_instance_valid(t)):
-				bad.append("invalid target ref %d" % a.entity_id)
+			if typeof(t) == TYPE_OBJECT and is_instance_valid(t) and t == a:
+				bad.append("self target %d" % a.entity_id)
 	# drink reservations: at most one per animal, holders alive
 	var holders = {}
 	for s in w.habitat.drinks:

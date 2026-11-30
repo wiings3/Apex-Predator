@@ -187,7 +187,7 @@ func _decide() -> void:
 	if changed:
 		_on_new_intent()
 	# leader shares its water / forage destination with the herd
-	if g and g.leader == a and brain.target != null and brain.target is HabitatMap.Site:
+	if g and g.leader == a and brain.target != null and is_instance_valid(brain.target) and brain.target is HabitatMap.Site:
 		if brain.intent == &"water" and a.thirst >= ec.leader_share_thirst:
 			g.shared_site = brain.target
 			g.shared_kind = &"water"
