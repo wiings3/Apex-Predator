@@ -43,6 +43,10 @@ var miss_snap: bool = false
 var adaptations = null
 var growth = null
 var home: Vector2 = Vector2.ZERO
+# ordinary NPC growth (Ecosystem Spec 7.3)
+var npc_stage: int = 2
+var npc_xp: int = 0
+var npc_start_xp: int = 0
 
 
 func init_animal(p_eco, p_id: int, p_profile: SpeciesProfile) -> void:
@@ -171,6 +175,8 @@ func _commit_lunge() -> void:
 	facing = lunge_heading
 	wake_time = 0.25
 	npc_sequence_missed = false
+	if terrain != TerrainQuery.LAND and eco.eco_cfg:
+		eco.add_cue(&"splash", global_position, eco.eco_cfg.cue_splash_range, entity_id)
 
 
 func request_bite(desire_grapple: bool) -> bool:
@@ -364,7 +370,7 @@ func tick_action(dt: float) -> void:
 			motion_locked = true
 		Act.FEEDING:
 			motion_locked = true
-			if feed_carcass == null or not is_instance_valid(feed_carcass) or feed_carcass.consumed:
+			if feed_carcass == null or not is_instance_valid(feed_carcass) or feed_carcass.portions_left <= 0:
 				_interrupt_feeding()
 			else:
 				feed_progress += dt
@@ -397,24 +403,62 @@ func _resolve_bite() -> void:
 
 
 func _complete_feed() -> void:
+	## One portion finished (Ecosystem Spec 8): credit exactly 1/N of the body once.
 	var c = feed_carcass
-	feed_carcass = null
-	_set_act(Act.FREE)
-	if c == null or not is_instance_valid(c) or c.consumed:
+	if c == null or not is_instance_valid(c) or c.portions_left <= 0:
+		_interrupt_feeding()
 		return
-	var food: SpeciesProfile = c.profile
-	c.consume(self)
-	var hp_gain = food.food_hp
-	var xp = food.food_xp
+	var hp_gain: float = c.portion_hp()
+	var st_gain: float = c.portion_stamina()
+	var xp: int = c.portion_xp()
 	if adaptations:
-		hp_gain = floorf(hp_gain * adaptations.action_value(&"food_hp_mult", 1.0))
+		hp_gain = hp_gain * adaptations.action_value(&"food_hp_mult", 1.0)
 		xp = int(floor(xp * adaptations.action_value(&"food_xp_mult", 1.0)))
+	c.eat_portion(self)
 	hp = minf(max_hp, hp + hp_gain)
-	stamina = minf(max_stamina, stamina + food.food_stamina)
-	eco.on_meal(self, c)
+	stamina = minf(max_stamina, stamina + st_gain)
+	if not is_player:
+		hunger = maxf(0.0, hunger - c.relief)
+	eco.on_portion(self, c, xp)
 	fed.emit(c.carcass_species, xp if is_player else 0)
 	if is_player and growth:
 		growth.add_xp(xp)
+	elif not is_player and npc_growth_enabled():
+		eco.npc_add_xp(self, xp)
+	# continue to the next portion of the same body while the eater still wants it
+	var more = c.portions_left > 0 and alive and feed_continue_wanted()
+	if is_player and growth and growth.pending_picks > 0:
+		more = false   # adaptation picker opens: release safely, resume needs a new E press
+	if more:
+		c.active_portion = true
+		feed_progress = 0.0
+		act_time = 0.0
+		act_duration = c.feed_time()
+	else:
+		feed_carcass = null
+		c.release_claim(self)
+		feed_progress = 0.0
+		_set_act(Act.FREE)
+
+
+## Player: E still held (PlayerController stops feeding otherwise). NPC: still hungry or hurt.
+func feed_continue_wanted() -> bool:
+	if is_player:
+		return true
+	return hunger > eco.eco_cfg.need_satisfied or hp_frac() <= 0.70
+
+
+func carcass_key() -> String:
+	var idx = npc_stage
+	if is_player and growth:
+		idx = growth.stage_index
+	if is_boss:
+		idx = 3
+	return "croc_" + ["juvenile", "subadult", "adult", "large"][clampi(idx, 0, 3)]
+
+
+func npc_growth_enabled() -> bool:
+	return not is_boss and not is_player
 
 
 func update_visual() -> void:

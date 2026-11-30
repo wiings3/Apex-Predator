@@ -69,6 +69,26 @@ var think_offset: int = 0
 ## Perception memory: id -> {"animal", "pos" (last observed), "seen" (sim time), "forced_until"}
 var memory: Dictionary = {}
 
+# ---- living-ecosystem state (Ecosystem Spec 3, 4). NPC-only; never shown in the HUD.
+var departed: bool = false
+var hunger: float = 0.0
+var thirst: float = 0.0
+var fatigue: float = 0.0
+var fear: float = 0.0
+var starve_h_time: float = 0.0
+var starve_t_time: float = 0.0
+var traits: Dictionary = {"bold": 1.0, "aware": 1.0, "aggr": 1.0, "social": 1.0, "persist": 1.0}
+var activity: StringName = &""       # graze, forage, drink, rest, flee, combat, travel (set by AI)
+var activity_site = null             # HabitatMap.Site being used
+var group = null                     # SocialGroup
+var threat_mem: Array = []           # {id, animal, pos, t, conf, decay, kind}
+var known_sites: Dictionary = {}     # site id -> {"t", "frac", "free"}
+var carcass_mem: Array = []          # {cc, pos, left, t}
+var contacts: Array = []             # crocs: {id, animal, pos, t, grip}
+var alarm_sent: Dictionary = {}      # threat id -> sim time of last alarm
+var last_cue_check: float = 0.0
+var spawn_event: int = 0
+
 var sprite: Sprite2D
 var overlay: Node2D
 var controller = null             # PlayerController / *AI node driving intents
@@ -153,6 +173,15 @@ func set_radius(r: float) -> void:
 
 
 # ---------------------------------------------------------------- queries
+func carcass_key() -> String:
+	return String(species)
+
+
+## Ordinary NPC subject to needs/starvation (not the player, not the protected boss).
+func is_ordinary_npc() -> bool:
+	return not is_player and not is_boss
+
+
 func is_croc() -> bool:
 	return species == &"croc"
 

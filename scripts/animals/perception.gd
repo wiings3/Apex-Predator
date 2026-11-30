@@ -45,16 +45,22 @@ static func detects(observer: Animal, target: Animal) -> bool:
 
 
 ## Perception tick: refresh memory with every animal currently detected.
+## Candidates come from the spatial hash (cells intersecting the max scan range),
+## then the exact detection formula decides (Ecosystem Spec 4, 13).
 static func perceive(observer: Animal) -> void:
-	var now: float = observer.eco.sim_time
+	var eco = observer.eco
+	var now: float = eco.sim_time
 	var scan = observer.awareness * cfg.scan_factor
-	for a in observer.eco.animals:
-		if a == observer or not a.alive:
+	var cands: Array = eco.spatial.query(observer.global_position, scan) if eco.spatial else eco.animals
+	var newly: Array = []
+	for a in cands:
+		if a == observer or not a.alive or a.departed:
 			continue
 		var d = observer.global_position.distance_to(a.global_position)
 		if d > scan:
 			continue
 		if d <= effective_range(observer, a):
+			var fresh_new = not observer.memory.has(a.entity_id)
 			var e: Dictionary = observer.memory.get(a.entity_id, {})
 			e["animal"] = a
 			e["pos"] = a.global_position
@@ -62,12 +68,18 @@ static func perceive(observer: Animal) -> void:
 			if not e.has("forced_until"):
 				e["forced_until"] = -1.0
 			observer.memory[a.entity_id] = e
+			if fresh_new:
+				newly.append(a)
+			if eco.ecology_on:
+				EcoSense.on_seen(observer, a, fresh_new)
 	# forget stale
 	for id in observer.memory.keys():
 		var e: Dictionary = observer.memory[id]
 		var an: Animal = e["animal"]
-		if not is_instance_valid(an) or not an.alive or (now - float(e["seen"]) > cfg.memory_time and now > float(e["forced_until"])):
+		if not is_instance_valid(an) or not an.alive or an.departed or (now - float(e["seen"]) > cfg.memory_time and now > float(e["forced_until"])):
 			observer.memory.erase(id)
+	if eco.ecology_on and not observer.is_player:
+		EcoSense.after_perceive(observer, newly)
 
 
 ## Known position of a remembered animal: live while force-detected, otherwise last observed.

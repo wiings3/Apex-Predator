@@ -218,6 +218,7 @@ func t04_detection() -> void:
 	var p = w.player
 	var g = w.spawn_herbivore(&"gazelle", Vector2(TerrainQuery.center_x(300) - 104, 300), 0)
 	g.facing = 0.0  # facing the river
+	g.awareness = g.profile.awareness   # baseline formula; awareness trait tested in E10
 	place(p, Vector2(TerrainQuery.center_x(300) - 40, 300))
 	p.velocity = Vector2(5, 0)  # slow approach (<10% max -> 0.8)
 	var r_surf = Perception.effective_range(g, p)
@@ -280,6 +281,7 @@ func t06_gazelle() -> void:
 	var gp = Vector2(TerrainQuery.center_x(300) - 104, 300)
 	var g = w.spawn_herbivore(&"gazelle", gp, 0)
 	g.controller.state = HerbivoreAI.S.DRINK
+	g.controller.pinned = true
 	g.controller.drink_time = 99.0
 	g.facing = 0.0
 	place(p, gp + Vector2(60, 0), PI)
@@ -295,6 +297,7 @@ func t06_gazelle() -> void:
 	p = w.player
 	g = w.spawn_herbivore(&"gazelle", gp, 0)
 	g.controller.state = HerbivoreAI.S.DRINK
+	g.controller.pinned = true
 	g.controller.drink_time = 99.0
 	g.facing = 0.0
 	var start_p = Vector2(TerrainQuery.center_x(300) - 60, 300)
@@ -344,6 +347,7 @@ func t07_grapple_formula() -> void:
 	place(p, LAND_P + Vector2(-8, 0), 0.0)
 	place(z, LAND_P + Vector2(12, 0))
 	z.controller.state = HerbivoreAI.S.GRAZE
+	z.controller.pinned = true
 	z.controller.graze_wait = 99.0
 	p.request_bite(true)
 	step(w, 0.11)
@@ -538,9 +542,6 @@ func t13_feeding() -> void:
 	r.controller = null
 	check("NPC claim", r.request_feed(cc))
 	check("second claimant refused", not p.request_feed(cc))
-	var life = cc.life
-	step(w, 0.5)
-	check("claimed carcass does not expire", near(cc.life, life))
 	r.stop_feed()
 	check("claim released on NPC interruption", cc.claimant == null)
 	w.player_ctrl.e_pressed = true
@@ -551,11 +552,31 @@ func t13_feeding() -> void:
 	step(w, 1.0)
 	check("no duplicate XP", w.growth.xp == 5)
 	w.player_ctrl.e_held = false
-	var f2 = w.spawn_fish(DEEP_P + Vector2(0, 40), 0, DEEP_P)
+	# portioned zebra: holding E continues portion by portion (Ecosystem Spec 8)
+	var z = w.spawn_herbivore(&"zebra", DEEP_P + Vector2(0, 60), 0)
+	CombatResolver.apply_damage(z, 999, p, &"bite")
+	var zc = w.carcasses[w.carcasses.size() - 1]
+	check("zebra carcass has 4 portions", zc.portions_total == 4 and zc.portions_left == 4)
+	place(p, zc.global_position + Vector2(-6, 0))
+	w.step(DT)
+	w.player_ctrl.e_pressed = true
+	w.player_ctrl.e_held = true
+	step(w, 0.325 * 2 + 0.05)
+	check("two portions eaten while holding E: 2 x 8 XP", w.growth.xp == 5 + 16, str(w.growth.xp))
+	w.player_ctrl.e_held = false
+	w.step(DT)
+	check("release keeps completed portions, frees claim", zc.portions_left == 2 and zc.claimant == null)
+	# decay: first portion at 60 s, then every 15 s; body gone by 120 s
+	var f2 = w.spawn_fish(DEEP_P + Vector2(0, 120), 0, DEEP_P)
 	CombatResolver.apply_damage(f2, 99, p, &"bite")
-	var c2 = w.carcasses[0]
-	step(w, 35.1)
-	check("unclaimed carcass expires after 35 s", not is_instance_valid(c2) or c2.is_queued_for_deletion() or not w.carcasses.has(c2))
+	var c2 = w.carcasses[w.carcasses.size() - 1]
+	step(w, 59.0)
+	check("fish carcass intact before 60 s", w.carcasses.has(c2) and c2.portions_left == 1)
+	step(w, 1.5)
+	check("uneaten fish portion decays at 60 s", not w.carcasses.has(c2) and c2.portions_decayed == 1)
+	check("zebra decays to 0 left with no XP", zc.portions_left <= 1 and w.growth.xp == 21)
+	step(w, 61.0)
+	check("all bodies removed by 120 s", w.carcasses.is_empty())
 	done(w)
 
 
@@ -639,50 +660,25 @@ func t15_adaptations() -> void:
 func t16_population() -> void:
 	current = "T16"
 	var w = world(5, true)
-	var rivals0 = 0
-	for a in w.animals:
-		if a.is_croc() and not a.is_player and not a.is_boss: rivals0 += 1
 	place(w.player, Vector2(620, 100))
 	var killed = 0
+	var dead_ids = []
 	for a in w.animals.duplicate():
-		if a.is_fish() and killed < 5:
+		if a.is_fish() and killed < 12:
+			dead_ids.append(a.entity_id)
 			CombatResolver.apply_damage(a, 99, null, &"test")
 			killed += 1
-	var r1 = null
-	for a in w.animals:
-		if a.is_croc() and not a.is_player and not a.is_boss:
-			r1 = a
-			break
-	CombatResolver.apply_damage(r1, 999, w.player, &"bite")
-	var new_ids = []
 	var max_id = w.next_id
-	step(w, 25.0)
-	var ok_far = true
-	for a in w.animals:
-		if a.entity_id >= max_id:
-			new_ids.append(a.entity_id)
-	check("fish replaced up to target", w.living_count(&"fish") <= 28 and new_ids.size() >= 1, "new %d" % new_ids.size())
-	var rivals = 0
-	for a in w.animals:
-		if a.is_croc() and not a.is_player and not a.is_boss: rivals += 1
-	check("rivals never respawn", rivals == rivals0 - 1)
-	check("counts bounded by cap", w.animals.size() <= 55)
-	done(w)
-	# replacement validity
-	w = world(6, true)
-	place(w.player, Vector2(620, 100))
-	for a in w.animals.duplicate():
-		if a.species == &"gazelle":
-			CombatResolver.apply_damage(a, 99, null, &"test")
-	var before = w.next_id
-	var valid = true
-	w.animals.map(func(_x): pass)
-	step(w, 8.1)
-	for a in w.animals:
-		if a.entity_id >= before:
-			if a.global_position.distance_to(w.player.global_position) < 150.0: valid = false
-			if a.is_herbivore() and TerrainQuery.at(a.global_position) == TerrainQuery.DEEP: valid = false
-	check("replacements off-camera, >=160 px away, valid terrain", valid)
+	step(w, 90.0)
+	var new_fish = []
+	var at_gate = true
+	for e in w.telemetry.events:
+		if e["kind"] == "spawn" and e.has("gate"):
+			new_fish.append(e["id"])
+	for id in new_fish:
+		if id < max_id or dead_ids.has(id): at_gate = false
+	check("immigrants arrive through gates with new IDs (no resurrection)", new_fish.size() >= 1 and at_gate, "arrivals %d" % new_fish.size())
+	check("counts bounded by caps", w.living_count(&"fish") <= 42 and w.animals.size() <= 82)
 	done(w)
 
 
@@ -781,7 +777,7 @@ func t22_stability() -> void:
 			if a.is_held() and (a.grapple == null or not a.grapple.active): stuck += 1
 			if a is Crocodile and a.act == Crocodile.Act.GRAPPLE_VICTIM and a.grapple == null: stuck += 1
 		check("seed %d: 5 min sim, no orphan grapples/stuck victims" % seed, orphan == 0 and stuck == 0)
-		check("seed %d: population bounded (<=54 NPC) carcasses < 60" % seed, w.animals.size() <= 55 and w.carcasses.size() < 60, "%d animals %d carcasses" % [w.animals.size(), w.carcasses.size()])
+		check("seed %d: population bounded (<=80 NPC) carcasses < 60" % seed, w.animals.size() <= 81 and w.carcasses.size() < 60, "%d animals %d carcasses" % [w.animals.size(), w.carcasses.size()])
 		check("seed %d: sim speed (%.1f ms per sim-second, headless)" % [seed, ms / 300.0], ms / 300.0 < 1000.0 / 1.0)
 		done(w)
 

@@ -129,6 +129,9 @@ func _on_milestones(_count: int) -> void:
 	if state == RunState.ADAPTATION_PICK or world.frozen:
 		return
 	state = RunState.ADAPTATION_PICK
+	# release a feeding claim safely; resuming needs a new E press (Ecosystem Spec 8)
+	world.player.stop_feed()
+	world.player_ctrl.clear_latches()
 	get_tree().paused = true
 	_offer_next()
 
