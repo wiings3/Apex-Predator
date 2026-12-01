@@ -36,6 +36,7 @@ var conceptions := PackedInt32Array()
 var miscarriages := PackedInt32Array()
 var cap_blocked := PackedInt32Array()     # births blocked by the technical live cap (children not created)
 var mate_no_partner := PackedInt32Array() # eligible female found no eligible male in range
+var mate_approach := PackedInt32Array()   # female travelling toward a detected male
 var hunt_start := PackedInt32Array()      # a target was chosen
 var rush := PackedInt32Array()
 var kill := PackedInt32Array()
@@ -55,7 +56,7 @@ var cap_denied_entry: int = 0             # open-world admissions refused by the
 func setup(p_s: int, p_nc: int) -> void:
 	S = p_s
 	NC = p_nc
-	for a in [births, litters, deaths, arrivals, departures, conceptions, miscarriages, cap_blocked, mate_no_partner, hunt_start, rush, kill, meat_eaten]:
+	for a in [births, litters, deaths, arrivals, departures, conceptions, miscarriages, cap_blocked, mate_no_partner, mate_approach, hunt_start, rush, kill, meat_eaten]:
 		a.resize(S)
 		a.fill(0)
 	cause.resize(S * NC)
@@ -85,7 +86,7 @@ func snapshot() -> Dictionary:
 		"births": births.duplicate(), "litters": litters.duplicate(), "deaths": deaths.duplicate(),
 		"arrivals": arrivals.duplicate(), "departures": departures.duplicate(), "cause": cause.duplicate(),
 		"conceptions": conceptions.duplicate(), "miscarriages": miscarriages.duplicate(), "cap_blocked": cap_blocked.duplicate(),
-		"mate_no_partner": mate_no_partner.duplicate(), "hunt_start": hunt_start.duplicate(), "rush": rush.duplicate(),
+		"mate_no_partner": mate_no_partner.duplicate(), "mate_approach": mate_approach.duplicate(), "hunt_start": hunt_start.duplicate(), "rush": rush.duplicate(),
 		"kill": kill.duplicate(), "abandon": abandon.duplicate(), "pp_attempt": pp_attempt.duplicate(), "pp_kill": pp_kill.duplicate(),
 		"diet": diet.duplicate(), "meat_eaten": meat_eaten.duplicate(),
 		"carc_created": carc_created, "carc_eaten": carc_eaten, "carc_decayed": carc_decayed, "carc_n": carc_n, "cap_hits": cap_hits, "cap_denied_entry": cap_denied_entry,

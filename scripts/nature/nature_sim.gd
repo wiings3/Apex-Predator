@@ -647,8 +647,8 @@ func _think_inner(s: int) -> void:
 	if hungry and _seek_food(s, ti):
 		return
 	# breeding
-	if a_sex[s] == 0 and a_preg[s] < 0.0 and not _is_juvenile(s):
-		_try_mate(s)
+	if a_sex[s] == 0 and a_preg[s] < 0.0 and not _is_juvenile(s) and _try_mate(s):
+		return
 	# social cohesion / home range / rest
 	_idle(s, ti)
 
@@ -938,6 +938,12 @@ func _graze_water(s: int, ti: int) -> bool:
 	if land.water[ti] > 0:
 		a_state[s] = ST.SWIM
 		return false
+	# a hungry turtle on the bank goes back into the water to feed
+	var w = land.find_water(int(a_x[s]), int(a_y[s]), 24)
+	if w >= 0:
+		_go(s, w % land.W + 0.5, w / land.W + 0.5, ST.TRAVEL)
+		a_goal[s] = 1
+		return true
 	return false
 
 
@@ -1091,7 +1097,9 @@ func _reachable_prey(s: int, o: int) -> bool:
 		"catfish":
 			return land.water[oi] > 0
 		"heron":
-			return land.water[oi] < 2                 # wades and strikes in the shallows only
+			# wades and strikes in the shallows, or from the shallows / bank into the
+			# edge of deep water (never out in open deep water)
+			return land.water[oi] < 2 or _deep_edge(oi)
 		"fisheagle":
 			return land.water[oi] < 2 or p_hab[a_sp[o]] == HB.WATER
 		"monitor":
@@ -1106,6 +1114,17 @@ func _reachable_prey(s: int, o: int) -> bool:
 	return _can_stand(si, oi % land.W, oi / land.W)
 
 
+## A deep-water tile next to shallows or dry ground (reachable from the edge).
+func _deep_edge(i: int) -> bool:
+	var x = i % land.W
+	var y = i / land.W
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			if land.inside(x + dx, y + dy) and land.water[(y + dy) * land.W + x + dx] < 2:
+				return true
+	return false
+
+
 func _think_aquatic(s: int, ti: int) -> void:
 	var si = a_sp[s]
 	if land.water[ti] == 0:
@@ -1113,8 +1132,8 @@ func _think_aquatic(s: int, ti: int) -> void:
 		return
 	if keys[si] == "catfish" and a_energy[s] < 0.6 and _hunt(s):
 		return
-	if a_sex[s] == 0 and a_preg[s] < 0.0 and not _is_juvenile(s):
-		_try_mate(s)
+	if a_sex[s] == 0 and a_preg[s] < 0.0 and not _is_juvenile(s) and _try_mate(s):
+		return
 	# schools drift together; everyone moves toward less crowded, deeper water
 	var x = a_x[s]
 	var y = a_y[s]
@@ -1166,27 +1185,48 @@ func _season_ok(si: int) -> bool:
 	return true
 
 
-func _try_mate(s: int) -> void:
+## A receptive female looks for an unrelated adult male. Mates are detected farther
+## than prey or threats (calls, scent, display): up to mate_range(); one in contact
+## range mates, one farther away is approached (the female travels to him, and mating
+## needs another decision once they meet). Returns true while approaching.
+func _try_mate(s: int) -> bool:
 	var si = a_sp[s]
 	if a_energy[s] < 0.6 or a_health[s] < 0.6 or day_f() - a_lastb[s] < p_inter[si] or not _season_ok(si):
-		return
+		return false
+	# keep going to a male already detected
+	var moving = ST.SWIM if p_hab[si] == HB.WATER else ST.TRAVEL
+	if a_goal[s] == 4 and a_state[s] == moving and Vector2(a_tx[s] - a_x[s], a_ty[s] - a_y[s]).length() > 0.6 and rng_life.randf() > 0.3:
+		return true
 	if rng_life.randf() > 0.3:
-		return
+		return false
 	var best = -1
 	var bd = INF
-	for o in _near(a_x[s], a_y[s], maxf(4.0, p_sense[si] * 0.8)):
-		if a_sp[o] == si and a_sex[o] == 1 and not _is_juvenile(o) and a_health[o] > 0.4 and not _close_kin(a_id[s], a_id[o]):
+	var contact = maxf(4.0, p_sense[si] * 0.8)
+	for o in _near(a_x[s], a_y[s], mate_range(si)):
+		if a_sp[o] == si and a_sex[o] == 1 and not _is_juvenile(o) and a_health[o] > 0.4 and not _close_kin(a_id[s], a_id[o]) \
+				and _can_stand(si, int(a_x[o]), int(a_y[o])):
 			var d = Vector2(a_x[o] - a_x[s], a_y[o] - a_y[s]).length_squared()
 			if d < bd:
 				bd = d
 				best = o
 	if best < 0:
 		tally.mate_no_partner[si] += 1
-		return
+		return false
+	if bd > contact * contact:
+		_go(s, a_x[best], a_y[best], ST.SWIM if p_hab[si] == HB.WATER else ST.TRAVEL)
+		a_goal[s] = 4
+		tally.mate_approach[si] += 1
+		return true
 	a_preg[s] = p_gest[si]
 	a_mate[s] = a_id[best]
 	tally.conceptions[si] += 1
 	_commit("mate", "%s mated with %s" % [name_of(a_id[s]), name_of(a_id[best])], [a_id[s], a_id[best]], false)
+	return false
+
+
+## How far a receptive female can detect a potential mate (tiles).
+func mate_range(si: int) -> float:
+	return clampf(p_sense[si] * 2.5, 10.0, 30.0)
 
 
 ## Rest where it stands, unless that is deep water (then move to the edge first).

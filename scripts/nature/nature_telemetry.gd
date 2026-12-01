@@ -491,7 +491,7 @@ func annual() -> Array:
 		var row = {"year": year, "day": day, "sp": sim.keys[si], "founders": founders[si], "start": _living_year0[si], "end": sim.pop[si],
 			"peak": peak[si], "low": low[si], "viable_breeders": viable[si],
 			"births": dt["births"][si], "litters": dt["litters"][si], "deaths": dt["deaths"][si], "arrivals": dt["arrivals"][si], "departures": dt["departures"][si],
-			"conceptions": dt["conceptions"][si], "miscarriages": dt["miscarriages"][si], "no_partner": dt["mate_no_partner"][si], "cap_blocked": dt["cap_blocked"][si],
+			"conceptions": dt["conceptions"][si], "miscarriages": dt["miscarriages"][si], "no_partner": dt["mate_no_partner"][si], "mate_approach": dt["mate_approach"][si], "cap_blocked": dt["cap_blocked"][si],
 			"female_years": snappedf(fy, 0.01), "births_per_female_year": snappedf(dt["births"][si] / fy, 0.001) if fy > 0.0 else null,
 			"median_age_at_death_days": a[a.size() / 2] if a.size() > 0 else null, "deaths_n": a.size(),
 			"hunt_started": dt["hunt_start"][si], "rushes": dt["rush"][si], "kills": dt["kill"][si], "meat_kg": snappedf(dt["meat_eaten"][si], 0.1),
