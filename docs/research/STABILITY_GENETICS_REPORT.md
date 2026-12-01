@@ -289,6 +289,14 @@ structural defect with telemetry, change one family of mechanics, re-measure.
   a heron or flamingo in flight over dry ground (birds in flight are now unreachable for
   non-flyers); a birth blocked by the live cap left its unborn genotypes behind as a
   "pending pregnancy".
+* **Land animals in lakes** (found in play review, 2026-12-01). Shallow water was
+  passable everywhere for land animals, so lions and others waded across the middle of
+  wide shallow lakes. Now a land animal wades only within 2 tiles of dry ground, or makes
+  a short crossing that ends on dry ground within 4 tiles ahead; one that finds itself
+  further out heads for the nearest dry ground. Measured with `tests/nature_water_probe.gd`
+  (60 days, land animal-days 3+ tiles from dry ground): seed 6, 51 → 24; seed 16,
+  308 → 20. The remainder are short river crossings. Wading birds, fish, crocodiles,
+  hippos and turtles are unchanged. The 10-year research runs above predate this change.
 
 No population floors, rescue rules or targeted spawns were added. Closed worlds never
 receive animals; open worlds receive only debited reservoir animals.

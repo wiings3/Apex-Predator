@@ -689,10 +689,10 @@ func _think_inner(s: int) -> void:
 			var unit = ["group", "herd", "pack", "school", "group", "group"][p_social[si]]
 			var txt = "%s led a %s of %d into %s" % [name_of(a_id[s]), unit, gn, land.regions[rg]["name"]] if gn > 1 else "%s entered %s" % [name_of(a_id[s]), land.regions[rg]["name"]]
 			_commit("moved", txt, [a_id[s]], big, {"group_n": gn})
-	# land animals only cross deep water, and birds only fly over it: anyone who
-	# finds itself in deep water (a rising river, the end of a crossing) heads for the
-	# nearest ground or shallows before doing anything else
-	if land.water[ti] == 2 and (p_hab[si] == HB.LAND or p_hab[si] == HB.AIR):
+	# land animals only wade near the shore and cross deep water briefly, and birds only
+	# fly over it: anyone who finds itself in deep water or far out in the shallows (a
+	# rising river, the end of a crossing) heads for the shore before doing anything else
+	if (land.water[ti] == 2 and (p_hab[si] == HB.LAND or p_hab[si] == HB.AIR)) or (p_hab[si] == HB.LAND and _offshore(ti)):
 		var st = a_state[s]
 		var moving = st == ST.FLEE or (p_hab[si] == HB.AIR and (st == ST.SOAR or st == ST.TRAVEL or st == ST.HUNT or st == ST.WANDER)) \
 			or (p_hab[si] == HB.LAND and (st == ST.TRAVEL or st == ST.FOLLOW) and a_goal[s] != 0)
@@ -1366,9 +1366,9 @@ func _rest(s: int) -> void:
 	a_state[s] = ST.REST
 
 
-## Head for the nearest tile that is not deep water.
+## Head for the nearest tile that is not deep water (dry ground, for a land animal).
 func _leave_deep(s: int) -> bool:
-	var best = _nearest_not_deep(int(a_x[s]), int(a_y[s]), 128)
+	var best = _nearest_not_deep(int(a_x[s]), int(a_y[s]), 128, 0 if p_hab[a_sp[s]] == HB.LAND else 1)
 	if best < 0:
 		return false
 	a_goal[s] = 0
@@ -1577,7 +1577,7 @@ func _move(s: int, speed: float) -> bool:
 			a_think[s] = mini(a_think[s], 2)
 			# never settle in deep water: keep going to the nearest edge
 			var h = p_hab[a_sp[s]]
-			if (h == HB.LAND or h == HB.AIR) and land.water[_tile(x, y)] == 2:
+			if ((h == HB.LAND or h == HB.AIR) and land.water[_tile(x, y)] == 2) or (h == HB.LAND and _offshore(_tile(x, y))):
 				_leave_deep(s)
 		return false
 	var ti = _tile(x, y)
@@ -1633,17 +1633,52 @@ func _passable(s: int, si: int, x: float, y: float, nx: float, ny: float, vx: fl
 	if st == ST.HUNT or st == ST.STALK:
 		# a land hunter stays on dry ground while hunting
 		return w == 0 or w < land.water[_tile(x, y)]   # only out of the water, never in
-	if w < 2:
+	if w == 0:
 		return true
-	# deep water: only a short crossing (a river), never out into a lake
-	if _tile(x, y) == i:
+	var ci = _tile(x, y)
+	if ci == i:
 		return true
-	for k in [2.0, 3.0, 4.0]:
+	# water: wade near the shore, or make a short crossing (a river) that ends on dry
+	# ground; never walk out into a lake, deep or shallow
+	if w == 1 and _near_dry(ix, iy):
+		return true
+	for k in [1.0, 2.0, 3.0, 4.0]:
 		var px = int(nx + vx * k)
 		var py = int(ny + vy * k)
-		if land.inside(px, py) and land.water[py * land.W + px] < 2:
+		if land.inside(px, py) and land.water[py * land.W + px] == 0:
 			return true
+	# already out in the water (a rising river): any step that is no farther from dry ground
+	return land.water[ci] > 0 and _dry_dist(ix, iy) <= _dry_dist(int(x), int(y))
+
+
+const WADE_R := 2
+
+
+## Dry ground within WADE_R tiles: shallow water a land animal can wade into.
+func _near_dry(x: int, y: int) -> bool:
+	for dy in range(-WADE_R, WADE_R + 1):
+		for dx in range(-WADE_R, WADE_R + 1):
+			if land.inside(x + dx, y + dy) and land.water[(y + dy) * land.W + x + dx] == 0:
+				return true
 	return false
+
+
+## Distance in tiles (ring) to the nearest dry ground, capped at 8.
+func _dry_dist(x: int, y: int) -> int:
+	if land.water[y * land.W + x] == 0:
+		return 0
+	for r in range(1, 8):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) == r and land.inside(x + dx, y + dy) and land.water[(y + dy) * land.W + x + dx] == 0:
+					return r
+	return 8
+
+
+## Water too far from the shore for a land animal to stand in.
+func _offshore(i: int) -> bool:
+	var w = land.water[i]
+	return w == 2 or (w == 1 and not _near_dry(i % land.W, i / land.W))
 
 
 func _eat_plants(s: int, dt: float) -> void:
@@ -2168,7 +2203,7 @@ func _daily() -> void:
 		# water rising under a resting / grazing / drinking land animal or bird: it
 		# decides again this tick (and leaves deep water) instead of staying put
 		if (p_hab[si] == HB.LAND or p_hab[si] == HB.AIR) and (a_state[s] == ST.REST or a_state[s] == ST.GRAZE or a_state[s] == ST.DRINK) \
-				and land.water[_tile(a_x[s], a_y[s])] == 2:
+				and (land.water[_tile(a_x[s], a_y[s])] == 2 or (p_hab[si] == HB.LAND and _offshore(_tile(a_x[s], a_y[s])))):
 			a_think[s] = 0
 		# ageing: Gompertz hazard, half the cohort gone by the species' lifespan
 		var L = p_life[si]
