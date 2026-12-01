@@ -968,6 +968,13 @@ func _nature_pages(info: Dictionary) -> String:
 			body += world.lineage_view_text(lineage_root, muted, lineage_trait) + "\n"
 		_:
 			body += "[color=#%s]FAMILY[/color]\n%s\n" % [light, world.lineage_text(selected_id, muted, light)]
+	# an archived (dead or departed) animal: offer, never impose, a living descendant
+	if not info.get("alive", false) and world.sim.kids.has(selected_id):
+		world.lin.request(selected_id, 1.0)
+		var r = world.lin.cache.get(selected_id)
+		if r != null and r["living_ids"].size() > 0:
+			var d = r["living_ids"][r["living_ids"].size() - 1]
+			body += "[url=act:followid:%d][color=#%s][FOLLOW LIVING DESCENDANT #%d][/color][/url]\n" % [d, _hex("croc"), d]
 	return body
 
 

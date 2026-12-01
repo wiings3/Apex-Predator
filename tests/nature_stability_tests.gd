@@ -1335,6 +1335,7 @@ func t_downsampling() -> void:
 	sim._count_pop()
 	var years = 3 if quick else 6
 	var li = sim.keys.find("leopard")
+	sim._track_extrema(li)                    # fixture animals were placed after populate()
 	var ext_ev = []
 	for d in years * base.days_per_year:
 		steps(sim, base.ticks_per_day)

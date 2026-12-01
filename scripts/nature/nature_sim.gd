@@ -337,7 +337,7 @@ func populate() -> void:
 				var p = c
 				for t in 12:
 					var q = c + Vector2(r.randf_range(-2.5, 2.5), r.randf_range(-2.5, 2.5))
-					if _valid_home(si, int(q.x), int(q.y)):
+					if q.x >= 0.0 and q.y >= 0.0 and q.x < land.W and q.y < land.H and _valid_home(si, int(q.x), int(q.y)):
 						p = q
 						break
 				var age: float
@@ -2117,7 +2117,8 @@ func admit_immigrants(si: int, x: float, y: float, n: int, i: int, r: RandomNumb
 		var p = Vector2(-1, -1)
 		for t in 12:
 			var q = Vector2(x + r.randf_range(-1.5, 1.5), y + r.randf_range(-1.5, 1.5))
-			if _valid_home(si, int(q.x), int(q.y)):
+			# int() truncates toward zero: a point just past the edge must not pass as tile 0
+			if q.x >= 0.0 and q.y >= 0.0 and q.x < land.W and q.y < land.H and _valid_home(si, int(q.x), int(q.y)):
 				p = q
 				break
 		if p.x < 0:
