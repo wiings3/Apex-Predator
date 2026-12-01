@@ -97,9 +97,13 @@ var a_health := PackedFloat32Array()
 var a_preg := PackedFloat32Array()     # days left, < 0 = not pregnant
 var a_mate := PackedInt32Array()       # father of the current pregnancy
 var a_lastb := PackedFloat32Array()    # day of last birth
-var a_gsize := PackedFloat32Array()
-var a_gspeed := PackedFloat32Array()
-var a_gdry := PackedFloat32Array()
+var a_gsize := PackedFloat32Array()     # expressed size multiplier (cached from genotype)
+var a_gspeed := PackedFloat32Array()    # expressed speed multiplier
+var a_gdry := PackedFloat32Array()      # expressed drought-tolerance multiplier
+var a_ph := PackedFloat32Array()        # [slot * 9 + locus] expressed multipliers (1.0 = species baseline)
+var a_sprint := PackedFloat32Array()    # sprint multiplier: speed x (1 - 0.25 d_metabolism)
+var a_mat := PackedFloat32Array()       # this animal's maturity age, days (longevity locus)
+var a_col := PackedByteArray()          # inherited coloration shown (0 normal, 1 albino, 2 melanistic)
 var a_hx := PackedFloat32Array()       # home (territory centre)
 var a_hy := PackedFloat32Array()
 var a_wx := PackedFloat32Array()       # remembered water
@@ -128,7 +132,13 @@ var r_cause := PackedByteArray([0])
 var r_killer := PackedInt32Array([0])
 var r_founder := PackedByteArray([0])
 var r_region := PackedInt32Array([-1])     # where born / founded
-var r_genes := PackedFloat32Array([1.0, 1.0, 1.0])
+var r_al := PackedFloat32Array()          # [id * 18 + 2 * locus + 0/1] alleles, fixed at conception
+var r_cos := PackedByteArray([0])          # cosmetic genotype bits (NatureGenetics.ALB_* / MEL_*)
+var preg_store: Dictionary = {}            # mother id -> {father, n, al: PackedFloat32Array, cos: PackedByteArray}
+var gen: NatureGenetics
+var rng_gen := RandomNumberGenerator.new()  # inheritance stream
+var rng_fgen := RandomNumberGenerator.new() # founder / immigrant genotype stream
+var variant_seen: Dictionary = {}          # "species:color" -> first id (chronicle "first" notices once per world)
 var kids: Dictionary = {}                  # id -> Array[int]
 var r_exit := PackedFloat32Array([-1.0])   # day the animal left the map (open worlds), -1 = never
 var r_dx := PackedFloat32Array([0.0])      # where it died / left
@@ -149,6 +159,7 @@ var carc: Array = []                       # {id (dead animal), sp, x, y, meat, 
 # ---- time and bookkeeping
 var tick: int = 0
 var next_id: int = 1
+var history_rev: int = 0                    # bumped by every birth, arrival, death and departure (lineage caches)
 var rng := RandomNumberGenerator.new()      # behaviour
 var rng_life := RandomNumberGenerator.new() # births, genes, ageing
 var events: Array = []                      # committed this tick (drained by the adapter)
@@ -159,7 +170,13 @@ var season_births: PackedInt32Array = PackedInt32Array()
 var season_deaths: PackedInt32Array = PackedInt32Array()
 var season_cause: PackedInt32Array = PackedInt32Array()
 var pop := PackedInt32Array()               # living per species
-var pop_peak := PackedInt32Array()
+var pop_peak := PackedInt32Array()          # all-time maximum (actual, updated on every arrival / birth)
+var pop_peak_day := PackedFloat32Array()
+var pop_low := PackedInt32Array()           # all-time minimum since founding (actual)
+var pop_low_day := PackedFloat32Array()
+var pop_seasons: Array = []                 # [{day, counts}] every season, all time (reduced resolution)
+var pop_years: Array = []                   # [{day, counts}] every year, all time
+const FINE_YEARS := 5                       # 5-day samples kept for the most recent years
 var pop_samples: Array = []                 # [{day, counts: PackedInt32Array}]
 var cap_reached: bool = false
 var extinct := PackedByteArray()           # no living members on the map right now
@@ -189,6 +206,11 @@ func _init(p_cfg: NatureConfig, p_seed: String, p_tab: NatureSpeciesTable = null
 	rng = land.rng("behaviour")
 	rng_life = land.rng("life")
 	rng_bnd = land.rng("boundary")
+	rng_gen = land.rng("genetics")
+	rng_fgen = land.rng("founder_genetics")
+	gen = NatureGenetics.new(rng_gen, cfg)
+	r_al.resize(NatureGenetics.A)
+	r_al.fill(1.0)
 	_load_species()
 
 
@@ -263,6 +285,9 @@ func _load_species() -> void:
 	season_cause.resize(C.size())
 	pop.resize(S)
 	pop_peak.resize(S)
+	pop_peak_day.resize(S)
+	pop_low.resize(S)
+	pop_low_day.resize(S)
 	extinct.resize(S)
 	ext_day.resize(S)
 	ext_day.fill(-1.0)
@@ -320,7 +345,7 @@ func populate() -> void:
 				else:
 					age = r.randf_range(p_mature[si], p_life[si] * 0.75)
 				var sex = k % 2 if gsize > 1 else r.randi() % 2
-				var id = _spawn(si, p.x, p.y, sex, age, 0, 0, 0, gid, Vector3(1.0 + r.randfn(0, 0.03), 1.0 + r.randfn(0, 0.03), 1.0 + r.randfn(0, 0.03)))
+				var id = _spawn(si, p.x, p.y, sex, age, 0, 0, 0, gid, _founder_al(), _founder_cos())
 				r_founder[id] = 1
 				var s = slot_of[id]
 				a_energy[s] = r.randf_range(0.65, 0.95)
@@ -331,8 +356,14 @@ func populate() -> void:
 			placed += made
 	_rebuild_grid()
 	_count_pop()
+	for id in range(1, next_id):
+		var c = NatureGenetics.color_of(r_cos[id])
+		if c != NatureGenetics.COLOR_NORMAL and not variant_seen.has("%d:%d" % [r_sp[id], c]):
+			variant_seen["%d:%d" % [r_sp[id], c]] = id
+			_commit("first_variant", "A %s %s is among the founding animals: %s" % [NatureGenetics.COLOR_WORD[c].to_lower(), sdata[r_sp[id]]["name"].to_lower(), name_of(id)], [id], true, {"sp": r_sp[id]})
 	for si in S:
 		pop_peak[si] = pop[si]
+		pop_low[si] = pop[si]
 	_sample_pop()
 
 
@@ -370,8 +401,25 @@ func _valid_home(si: int, x: int, y: int) -> bool:
 			return w == 0 and (land.elev[i] < land.mountain_e or p_climber[si] == 1)
 
 
+## Founder / immigrant genotypes come from their own seeded stream (unknown parents).
+func _founder_al() -> PackedFloat32Array:
+	var g = gen.rng
+	gen.rng = rng_fgen
+	var a = gen.founder_alleles()
+	gen.rng = g
+	return a
+
+
+func _founder_cos() -> int:
+	var g = gen.rng
+	gen.rng = rng_fgen
+	var c = gen.founder_cosmetic()
+	gen.rng = g
+	return c
+
+
 ## Create an animal and its permanent record. Returns its id.
-func _spawn(si: int, x: float, y: float, sex: int, age: float, mother: int, father: int, gen: int, gid: int, genes: Vector3) -> int:
+func _spawn(si: int, x: float, y: float, sex: int, age: float, mother: int, father: int, generation: int, gid: int, al: PackedFloat32Array, cos: int) -> int:
 	var s: int
 	if free_slots.size() > 0:
 		s = free_slots[free_slots.size() - 1]
@@ -381,8 +429,10 @@ func _spawn(si: int, x: float, y: float, sex: int, age: float, mother: int, fath
 		n += 1
 		for arr in [a_id, a_sp, a_state, a_tgt, a_group, a_mother, a_think, a_timer, a_mate, a_region, a_carc, a_last]:
 			arr.append(0)
-		for arr in [a_x, a_y, a_tx, a_ty, a_age, a_energy, a_hydr, a_health, a_preg, a_lastb, a_gsize, a_gspeed, a_gdry, a_hx, a_hy, a_wx, a_wy, a_cf]:
+		for arr in [a_x, a_y, a_tx, a_ty, a_age, a_energy, a_hydr, a_health, a_preg, a_lastb, a_gsize, a_gspeed, a_gdry, a_hx, a_hy, a_wx, a_wy, a_cf, a_sprint, a_mat]:
 			arr.append(0.0)
+		a_ph.resize(a_ph.size() + NatureGenetics.L)
+		a_col.append(0)
 		a_sex.append(0)
 		a_alive.append(0)
 		a_face.append(0)
@@ -392,6 +442,7 @@ func _spawn(si: int, x: float, y: float, sex: int, age: float, mother: int, fath
 		g_next.append(-1)
 	var id = next_id
 	next_id += 1
+	history_rev += 1
 	a_id[s] = id
 	a_sp[s] = si
 	a_sex[s] = sex
@@ -413,9 +464,8 @@ func _spawn(si: int, x: float, y: float, sex: int, age: float, mother: int, fath
 	a_preg[s] = -1.0
 	a_mate[s] = 0
 	a_lastb[s] = -1e6
-	a_gsize[s] = genes.x
-	a_gspeed[s] = genes.y
-	a_gdry[s] = genes.z
+	_set_phenotype(s, si, al)
+	a_col[s] = NatureGenetics.color_of(cos)
 	a_hx[s] = x
 	a_hy[s] = y
 	a_wx[s] = -1.0
@@ -423,7 +473,6 @@ func _spawn(si: int, x: float, y: float, sex: int, age: float, mother: int, fath
 	a_face[s] = 0
 	a_carc[s] = -1
 	a_goal[s] = 0
-	a_cf[s] = pow(genes.x, 0.75)
 	a_last[s] = tick
 	a_exit[s] = 0
 	a_rush[s] = 0
@@ -434,7 +483,7 @@ func _spawn(si: int, x: float, y: float, sex: int, age: float, mother: int, fath
 	r_sex.append(sex)
 	r_mother.append(mother)
 	r_father.append(father)
-	r_gen.append(gen)
+	r_gen.append(generation)
 	r_birth.append(day_f() - age)
 	r_death.append(-1.0)
 	r_cause.append(0)
@@ -445,10 +494,9 @@ func _spawn(si: int, x: float, y: float, sex: int, age: float, mother: int, fath
 	r_dx.append(0.0)
 	r_dy.append(0.0)
 	r_dage.append(0.0)
-	r_peak.append(_mass(si, age, genes.x))
-	r_genes.append(genes.x)
-	r_genes.append(genes.y)
-	r_genes.append(genes.z)
+	r_peak.append(_mass_s(s))
+	r_al.append_array(al)
+	r_cos.append(cos)
 	return id
 
 
@@ -530,9 +578,50 @@ func _step_animals_profiled() -> void:
 		prof["act"] += Time.get_ticks_usec() - t2
 
 
-## Body mass on the existing growth curve (young are 0.3 of adult size).
-func _mass(si: int, age: float, gsize: float) -> float:
-	return p_mass[si] * gsize * (0.3 if age < p_mature[si] else 1.0)
+## Body mass on the existing growth curve (young are 0.3 of adult size): adult target
+## mass x size multiplier.
+func _mass_s(s: int) -> float:
+	return p_mass[a_sp[s]] * a_gsize[s] * (0.3 if a_age[s] < a_mat[s] else 1.0)
+
+
+## Cache the expressed multipliers and derived costs for a slot (computed once, at
+## birth / arrival; never per neighbour query). See NatureGenetics for the loci and
+## docs/NATURE_GENETICS.md for the formulas.
+func _set_phenotype(s: int, si: int, al: PackedFloat32Array) -> void:
+	var ph = gen.phenotype(al)
+	for k in NatureGenetics.L:
+		a_ph[s * NatureGenetics.L + k] = ph[k]
+	a_gsize[s] = ph[NatureGenetics.SIZE]
+	a_gspeed[s] = ph[NatureGenetics.SPEED]
+	a_gdry[s] = ph[NatureGenetics.DROUGHT]
+	var d_met = ph[NatureGenetics.METAB] - 1.0
+	a_sprint[s] = ph[NatureGenetics.SPEED] * (1.0 - 0.25 * d_met)
+	a_mat[s] = p_mature[si] * (1.0 + 0.5 * (ph[NatureGenetics.LONGEV] - 1.0))
+	# baseline energy expenditure: size^0.75, drought-tolerance cost (drinkers only),
+	# awareness cost, divided by metabolic efficiency
+	var cf = pow(ph[NatureGenetics.SIZE], 0.75)
+	if p_thirst[si] > 0.0:
+		cf *= 1.0 + 0.12 * (ph[NatureGenetics.DROUGHT] - 1.0)
+	cf *= 1.0 + 0.08 * (ph[NatureGenetics.AWARE] - 1.0)
+	cf /= ph[NatureGenetics.METAB]
+	a_cf[s] = cf
+
+
+func ph(s: int, k: int) -> float:
+	return a_ph[s * NatureGenetics.L + k]
+
+
+## Visual detectability of animal o: camouflage helps in cover (trees, reeds, jungle,
+## deep water) and costs in the open. Not invisibility; only visual detection.
+func _visibility(o: int) -> float:
+	var d = a_ph[o * NatureGenetics.L + NatureGenetics.CAMO] - 1.0
+	if d == 0.0:
+		return 1.0
+	var i = _tile(a_x[o], a_y[o])
+	var c = land.cls[i]
+	if land.tree[i] >= 0.35 or c == NatureLand.C_REEDS or c == NatureLand.C_JUNGLE or c == NatureLand.C_WOOD or land.water[i] == 2:
+		return 1.0 - 0.5 * d
+	return 1.0 + 0.25 * d
 
 
 func _rebuild_grid() -> void:
@@ -560,16 +649,16 @@ func _tile(x: float, y: float) -> int:
 # decisions
 # =====================================================================================
 func _is_juvenile(s: int) -> bool:
-	return a_age[s] < p_mature[a_sp[s]]
+	return a_age[s] < a_mat[s]
 
 
 func _nursing(s: int) -> bool:
-	return a_age[s] < p_wean[a_sp[s]] * p_mature[a_sp[s]]
+	return a_age[s] < p_wean[a_sp[s]] * a_mat[s]
 
 
 func _vulnerable(s: int) -> bool:
 	var si = a_sp[s]
-	return a_age[s] < p_mature[si] * 0.6 or a_health[s] < 0.45 or a_age[s] > p_life[si] * 1.05
+	return a_age[s] < a_mat[s] * 0.6 or a_health[s] < 0.45 or a_age[s] > p_life[si] * ph(s, NatureGenetics.LONGEV) * 1.05
 
 
 func _think(s: int) -> void:
@@ -690,7 +779,7 @@ func _near(x: float, y: float, r: float) -> PackedInt32Array:
 
 func _nearest_threat(s: int) -> int:
 	var si = a_sp[s]
-	var r = maxf(4.0, p_sense[si] * 0.7)
+	var r = maxf(4.0, p_sense[si] * 0.7) * _aware(s)
 	var best = -1
 	var bd = INF
 	var vul = _vulnerable(s)
@@ -715,7 +804,8 @@ func _nearest_threat(s: int) -> int:
 					var lim = 2.25
 					if a_state[o] == ST.HUNT and p_ambush[a_sp[o]] == 0:
 						lim = r * r if a_tgt[o] == a_id[s] else r * r * 0.25
-					if d < lim and d < bd:
+					var vis = _visibility(o)
+					if d < lim * vis * vis and d < bd:
 						bd = d
 						best = o
 				o = g_next[o]
@@ -849,17 +939,17 @@ func _seek_food(s: int, ti: int) -> bool:
 		K.OMNIVORE:
 			if _scavenge(s, p_sense[si]):
 				return true
-			if a_energy[s] < 0.5 and _hunt(s):
+			if a_energy[s] < 0.5 * _aggr(s) and _hunt(s):
 				return true
 			return _forage(s, ti)
 		K.CARNIVORE:
 			# go back to a known kill or carrion first; hunt only when really hungry
-			if p_scav[si] == 1 and _scavenge(s, p_sense[si] * 1.6):
+			if p_scav[si] == 1 and _scavenge(s, p_sense[si] * 1.6 * _aware(s)):
 				return true
-			if a_energy[s] > 0.5 and p_hab[si] == HB.LAND:
+			if a_energy[s] > 0.5 * _aggr(s) and p_hab[si] == HB.LAND:
 				return false
 			if keys[si] == "catfish":
-				if a_energy[s] < 0.5 and _hunt(s):
+				if a_energy[s] < 0.5 * _aggr(s) and _hunt(s):
 					return true
 				a_state[s] = ST.SWIM
 				return false
@@ -1031,7 +1121,7 @@ func _hunt(s: int) -> bool:
 	var si = a_sp[s]
 	if p_hab[si] == HB.LAND and land.water[_tile(a_x[s], a_y[s])] > 0:
 		return false                              # get out of the water first
-	var r = p_sense[si]
+	var r = p_sense[si] * _aware(s)
 	var x = a_x[s]
 	var y = a_y[s]
 	var best = -1
@@ -1040,9 +1130,14 @@ func _hunt(s: int) -> bool:
 	var meal = p_mealk[si] * pow(mass, 0.75)
 	var seen := {}
 	var cand := PackedInt32Array()
-	for o in _near(x, y, r):
+	var big = 3.0 * _aggr(s)
+	for o in _near(x, y, r * 1.15):
 		var e = eats[si * S + a_sp[o]]
 		if e == 0 or o == s:
+			continue
+		# camouflage: prey in cover is spotted only closer, prey in the open farther
+		var dd = Vector2(a_x[o] - x, a_y[o] - y).length()
+		if dd > r * _visibility(o):
 			continue
 		if e == 2 and not _vulnerable(o):
 			continue
@@ -1058,7 +1153,7 @@ func _hunt(s: int) -> bool:
 		# prefer close, weak, and prey worth the effort (not far bigger than the hunter group)
 		# search image: hunters key on the prey they keep meeting, so a species that has
 		# become locally rare is passed over more often (prey switching)
-		var v = -d + (3.0 if _vulnerable(o) else 0.0) + 2.0 * minf(1.0, pm / meal) - maxf(0.0, pm / maxf(1.0, mass) - 3.0)
+		var v = -d + (3.0 if _vulnerable(o) else 0.0) + 2.0 * minf(1.0, pm / meal) - maxf(0.0, pm / maxf(1.0, mass) - big)
 		v += 3.0 * log(float(seen[a_sp[o]]))
 		if v > bv:
 			bv = v
@@ -1130,7 +1225,7 @@ func _think_aquatic(s: int, ti: int) -> void:
 	if land.water[ti] == 0:
 		_strand_escape(s)
 		return
-	if keys[si] == "catfish" and a_energy[s] < 0.6 and _hunt(s):
+	if keys[si] == "catfish" and a_energy[s] < 0.6 * _aggr(s) and _hunt(s):
 		return
 	if a_sex[s] == 0 and a_preg[s] < 0.0 and not _is_juvenile(s) and _try_mate(s):
 		return
@@ -1197,7 +1292,8 @@ func _try_mate(s: int) -> bool:
 	var moving = ST.SWIM if p_hab[si] == HB.WATER else ST.TRAVEL
 	if a_goal[s] == 4 and a_state[s] == moving and Vector2(a_tx[s] - a_x[s], a_ty[s] - a_y[s]).length() > 0.6 and rng_life.randf() > 0.3:
 		return true
-	if rng_life.randf() > 0.3:
+	# fertility scales the chance at each eligible evaluation (0.3 at the species baseline)
+	if rng_life.randf() > minf(1.0, 0.3 * ph(s, NatureGenetics.FERT)):
 		return false
 	var best = -1
 	var bd = INF
@@ -1220,6 +1316,7 @@ func _try_mate(s: int) -> bool:
 	a_preg[s] = p_gest[si]
 	a_mate[s] = a_id[best]
 	tally.conceptions[si] += 1
+	_conceive(s, a_id[best])
 	_commit("mate", "%s mated with %s" % [name_of(a_id[s]), name_of(a_id[best])], [a_id[s], a_id[best]], false)
 	return false
 
@@ -1315,7 +1412,7 @@ func _idle(s: int, ti: int) -> void:
 			_go(s, a_hx[s] + rng.randf_range(-3, 3), a_hy[s] + rng.randf_range(-3, 3), ST.TRAVEL)
 			return
 	# dispersal: young males leave the natal group at maturity
-	if gid > 0 and a_sex[s] == 1 and p_social[si] in [1, 2] and a_age[s] > p_mature[si] and a_age[s] < p_mature[si] * 1.5 and g_leader.get(gid, 0) != a_id[s] and rng.randf() < 0.01:
+	if gid > 0 and a_sex[s] == 1 and p_social[si] in [1, 2] and a_age[s] > a_mat[s] and a_age[s] < a_mat[s] * 1.5 and g_leader.get(gid, 0) != a_id[s] and rng.randf() < 0.01:
 		var ng = next_group
 		next_group += 1
 		a_group[s] = ng
@@ -1460,7 +1557,7 @@ func _move(s: int, speed: float) -> bool:
 		return false
 	var ti = _tile(x, y)
 	var hab = p_hab[si]
-	var mult = a_gspeed[s]
+	var mult = a_sprint[s] if (a_state[s] == ST.FLEE or a_state[s] == ST.HUNT) else a_gspeed[s]
 	if hab == HB.LAND:
 		var w = land.water[ti]
 		if w == 1:
@@ -1698,7 +1795,7 @@ func _chase(s: int) -> void:
 	# a failed one falls behind and is given up
 	var speed = p_sprint[si] * 0.9
 	if a_rush[s] == 1:
-		speed = maxf(p_sprint[si] * 1.2, p_sprint[a_sp[ts]] * a_gspeed[ts] * 1.35)
+		speed = maxf(p_sprint[si] * 1.2, p_sprint[a_sp[ts]] * a_sprint[ts] * 1.35)
 	if not _reachable_prey(s, ts) or (p_hab[si] == HB.LAND and land.water[_tile(a_x[s], a_y[s])] > 0):
 		# the prey reached water (or other ground the hunter can't follow): give up,
 		# whatever the odds were at the start of the rush
@@ -1721,7 +1818,7 @@ func _hunt_odds(s: int, ts: int) -> float:
 			power += p_mass[a_sp[o]] * a_gsize[o]
 	var juv = _is_juvenile(ts)
 	var pm = p_mass[oi] * a_gsize[ts] * (0.3 if juv else 1.0)
-	var spd = clampf((p_sprint[si] * a_gspeed[s]) / maxf(0.01, p_sprint[oi] * a_gspeed[ts] * (0.6 if juv else 1.0)), 0.35, 1.6)
+	var spd = clampf((p_sprint[si] * a_sprint[s]) / maxf(0.01, p_sprint[oi] * a_sprint[ts] * (0.6 if juv else 1.0)), 0.35, 1.6)
 	if p_hab[oi] == HB.WATER or keys[si] == "croc":
 		spd = 1.0                                   # strikes from cover / in water
 	if keys[si] == "heron" and land.water[_tile(a_x[ts], a_y[ts])] == 2:
@@ -1732,6 +1829,17 @@ func _hunt_odds(s: int, ts: int) -> float:
 	if not juv:
 		p *= 1.0 - 0.6 * p_def[oi]
 	return clampf(p, 0.03, 0.85)
+
+
+## Aggression scales the utility of starting a hunt and of tackling large prey:
+## 1 + 0.5 d. It never bypasses habitat, reachability or danger gates.
+func _aggr(s: int) -> float:
+	return 1.0 + 0.5 * (ph(s, NatureGenetics.AGGR) - 1.0)
+
+
+## Awareness scales local detection radius: 1 + 0.5 d.
+func _aware(s: int) -> float:
+	return 1.0 + 0.5 * (ph(s, NatureGenetics.AWARE) - 1.0)
 
 
 func _water_hunter(si: int) -> bool:
@@ -1784,9 +1892,9 @@ func _metabolism(s: int, dt: float) -> void:
 	var si = a_sp[s]
 	var c = p_cost[si] / tpd * a_cf[s] * dt
 	if a_preg[s] >= 0.0:
-		c *= 1.3
+		c *= 1.0 + 0.3 * ph(s, NatureGenetics.FERT)
 	if a_state[s] == ST.FLEE or (a_state[s] == ST.HUNT and p_ambush[si] == 0):
-		c *= 2.0
+		c *= 2.0 * pow(a_gspeed[s], 1.3)
 	var i = _tile(a_x[s], a_y[s])
 	# nursing young are fed by their mother
 	if _nursing(s):
@@ -1796,11 +1904,12 @@ func _metabolism(s: int, dt: float) -> void:
 			a_energy[s] = minf(1.0, a_energy[s] + c * 1.5)
 			tally.add_diet(si, NatureTally.DIET_NURSE, a_energy[s] - e0)
 			a_hydr[s] = minf(1.0, a_hydr[s] + p_thirst[si] / tpd * 1.2 * dt)
-			a_energy[ms] -= c * 0.6
+			a_energy[ms] -= c * 0.6 * ph(ms, NatureGenetics.FERT)
 	a_energy[s] -= c
 	if p_thirst[si] > 0.0:
 		var heat = clampf((land.temp[i] - 12.0) / 18.0, 0.4, 1.4)
-		a_hydr[s] -= p_thirst[si] / tpd * heat * a_gdry[s] * dt
+		# drought tolerance lowers water loss (it raised it before: inverted formula fixed)
+		a_hydr[s] -= p_thirst[si] / tpd * heat / a_gdry[s] * dt
 	if p_hab[si] == HB.WATER and land.water[i] == 0:
 		a_health[s] -= 0.5 / tpd * dt
 		if a_health[s] <= 0.0:
@@ -1817,7 +1926,7 @@ func _metabolism(s: int, dt: float) -> void:
 		a_energy[s] = 0.0
 		a_health[s] -= 0.2 / tpd * dt
 		if a_health[s] <= 0.0:
-			var orphan = p_wean[si] > 0.0 and _is_juvenile(s) and a_mother[s] > 0 and not slot_of.has(a_mother[s]) and a_age[s] < p_mature[si] * 0.5
+			var orphan = p_wean[si] > 0.0 and _is_juvenile(s) and a_mother[s] > 0 and not slot_of.has(a_mother[s]) and a_age[s] < a_mat[s] * 0.5
 			_die(s, C.ORPHANED if orphan else C.STARVATION, 0)
 			return
 	if a_hydr[s] <= 0.0:
@@ -1841,6 +1950,8 @@ func _die(s: int, cause: int, killer: int) -> void:
 	a_alive[s] = 0
 	slot_of.erase(id)
 	dead_slots.append(s)
+	preg_store.erase(id)                     # a pregnancy dies with its mother: no phantom births
+	history_rev += 1
 	r_death[id] = day_f()
 	r_cause[id] = cause
 	r_killer[id] = killer
@@ -1852,6 +1963,7 @@ func _die(s: int, cause: int, killer: int) -> void:
 	season_deaths[si] += 1
 	season_cause[cause] += 1
 	pop[si] -= 1
+	_track_extrema(si)
 	var m = p_mass[si] * a_gsize[s] * (0.3 if _is_juvenile(s) else 1.0)
 	if m >= 2.0 or cause == C.PREDATION:
 		var cx = a_x[s]
@@ -1949,10 +2061,13 @@ func _remove_emigrant(s: int, e: int) -> void:
 	r_dy[id] = a_y[s]
 	r_dage[id] = a_age[s]
 	r_exit[id] = day_f()
+	preg_store.erase(id)                     # an emigrant's pregnancy leaves with her (fate unknown)
+	history_rev += 1
 	a_alive[s] = 0
 	slot_of.erase(id)
 	dead_slots.append(s)
 	pop[si] -= 1
+	_track_extrema(si)
 	tally.departures[si] += 1
 	if boundary != null:
 		boundary.receive(si, e, a_sex[s])
@@ -1981,8 +2096,7 @@ func admit_immigrants(si: int, x: float, y: float, n: int, i: int, r: RandomNumb
 			continue
 		var sex = boundary.debit(i)
 		var age = r.randf_range(p_mature[si], p_life[si] * 0.5)
-		var g = Vector3(1.0 + r.randfn(0, 0.03), 1.0 + r.randfn(0, 0.03), 1.0 + r.randfn(0, 0.03))
-		var id = _spawn(si, p.x, p.y, sex, age, 0, 0, 0, gid, g)
+		var id = _spawn(si, p.x, p.y, sex, age, 0, 0, 0, gid, _founder_al(), _founder_cos())
 		r_founder[id] = 2
 		var s = slot_of[id]
 		a_energy[s] = r.randf_range(0.6, 0.9)
@@ -1991,6 +2105,7 @@ func admit_immigrants(si: int, x: float, y: float, n: int, i: int, r: RandomNumb
 			g_leader[gid] = id
 		ids.append(id)
 		pop[si] += 1
+		_track_extrema(si)
 		tally.arrivals[si] += 1
 	if ids.is_empty():
 		return ids
@@ -2024,13 +2139,17 @@ func _daily() -> void:
 		# ageing: Gompertz hazard, half the cohort gone by the species' lifespan
 		var L = p_life[si]
 		var b = 6.0 / L
-		var h = b * 0.693 / (exp(6.0) - 1.0) * exp(b * a_age[s])
+		# longevity stretches the hazard's time scale: h(age / g) / g
+		var gl = ph(s, NatureGenetics.LONGEV)
+		var ae = a_age[s] / gl
+		var h = b * 0.693 / (exp(6.0) - 1.0) * exp(b * ae) / gl
 		# hazard per day -> probability over one day (dt = 1 day)
 		if rng_life.randf() < 1.0 - exp(-h):
-			# the same hazard takes the young too (rarely); that is illness, not old age
-			_die(s, C.OLD_AGE if a_age[s] >= L * 0.5 else C.DISEASE, 0)
+			# the same hazard takes the young too (rarely). It is background mortality,
+			# recorded as "disease" for continuity; there is no pathogen model.
+			_die(s, C.OLD_AGE if ae >= L * 0.5 else C.DISEASE, 0)
 			continue
-		var mass = _mass(si, a_age[s], a_gsize[s])
+		var mass = _mass_s(s)
 		if mass > r_peak[a_id[s]]:
 			r_peak[a_id[s]] = mass
 		if a_preg[s] >= 0.0:
@@ -2038,7 +2157,7 @@ func _daily() -> void:
 			if a_preg[s] <= 0.0:
 				_give_birth(s)
 		# territorial animals settle where they are when they mature
-		if p_terr[si] > 0.0 and absf(a_age[s] - p_mature[si]) < 0.5:
+		if p_terr[si] > 0.0 and absf(a_age[s] - a_mat[s]) < 0.5:
 			a_hx[s] = a_x[s]
 			a_hy[s] = a_y[s]
 	# carcasses rot (meat goes to decomposers)
@@ -2109,13 +2228,13 @@ func _immigration() -> void:
 		var ids = []
 		for k in gsize:
 			var age = r.randf_range(p_mature[si], p_life[si] * 0.5)
-			var g = Vector3(1.0 + r.randfn(0, 0.03), 1.0 + r.randfn(0, 0.03), 1.0 + r.randfn(0, 0.03))
-			var id = _spawn(si, spot.x + r.randf_range(-1.0, 1.0), spot.y + r.randf_range(-1.0, 1.0), k % 2, age, 0, 0, 0, gid, g)
+			var id = _spawn(si, spot.x + r.randf_range(-1.0, 1.0), spot.y + r.randf_range(-1.0, 1.0), k % 2, age, 0, 0, 0, gid, _founder_al(), _founder_cos())
 			r_founder[id] = 2
 			if gid > 0 and k == 0:
 				g_leader[gid] = id
 			ids.append(id)
 			pop[si] += 1
+			_track_extrema(si)
 			tally.arrivals[si] += 1
 		if extinct[si] == 1:
 			extinct[si] = 0
@@ -2128,6 +2247,7 @@ func _give_birth(s: int) -> void:
 	var si = a_sp[s]
 	a_preg[s] = -1.0
 	if a_energy[s] < 0.15:
+		preg_store.erase(a_id[s])
 		tally.miscarriages[si] += 1
 		_commit("miscarry", "%s lost a pregnancy (starving)" % name_of(a_id[s]), [a_id[s]], false)
 		return
@@ -2140,20 +2260,21 @@ func _give_birth(s: int) -> void:
 			_commit("cap", "Population limit (%d animals) reached: births are paused until numbers fall" % cfg.max_animals, [], true)
 		return
 	cap_reached = false
-	var litter = rng_life.randi_range(p_lmin[si], p_lmax[si])
-	litter = maxi(1, int(round(litter * clampf(a_energy[s] + 0.2, 0.4, 1.0))))
 	var mid = a_id[s]
 	var fid = a_mate[s]
-	var fg = Vector3(1, 1, 1)
-	if fid > 0 and fid * 3 + 2 < r_genes.size():
-		fg = Vector3(r_genes[fid * 3], r_genes[fid * 3 + 1], r_genes[fid * 3 + 2])
-	var mg = Vector3(a_gsize[s], a_gspeed[s], a_gdry[s])
-	var gen = maxi(r_gen[mid], r_gen[fid] if fid > 0 else 0) + 1
+	var pg: Dictionary = preg_store.get(mid, {})
+	preg_store.erase(mid)
+	if pg.is_empty():
+		return
+	var litter = maxi(1, int(round(int(pg["n"]) * clampf(a_energy[s] + 0.2, 0.4, 1.0))))
+	var generation = maxi(r_gen[mid], r_gen[fid] if fid > 0 else 0) + 1
 	var born = []
+	var pal: PackedFloat32Array = pg["al"]
+	var pcs: PackedByteArray = pg["cos"]
 	for k in litter:
-		var g = (mg + fg) * 0.5 + Vector3(rng_life.randfn(0, 0.025), rng_life.randfn(0, 0.025), rng_life.randfn(0, 0.025))
-		g = g.clamp(Vector3(0.6, 0.6, 0.6), Vector3(1.5, 1.5, 1.5))
-		var id = _spawn(si, a_x[s] + rng_life.randf_range(-0.4, 0.4), a_y[s] + rng_life.randf_range(-0.4, 0.4), rng_life.randi() % 2, 0.0, mid, fid, gen, a_group[s], g)
+		var al = pal.slice(k * NatureGenetics.A, (k + 1) * NatureGenetics.A)
+		var id = _spawn(si, a_x[s] + rng_life.randf_range(-0.4, 0.4), a_y[s] + rng_life.randf_range(-0.4, 0.4), rng_life.randi() % 2, 0.0, mid, fid, generation, a_group[s], al, pcs[k])
+		_note_variant(id)
 		var cs = slot_of[id]
 		a_energy[cs] = 0.75
 		a_hx[cs] = a_hx[s]
@@ -2163,8 +2284,7 @@ func _give_birth(s: int) -> void:
 		tally.births[si] += 1
 		season_births[si] += 1
 		pop[si] += 1
-		if pop[si] > pop_peak[si]:
-			pop_peak[si] = pop[si]
+		_track_extrema(si)
 	a_lastb[s] = day_f()
 	a_energy[s] -= 0.1
 	tally.litters[si] += 1
@@ -2182,6 +2302,23 @@ func _give_birth(s: int) -> void:
 		extinct[si] = 0
 
 
+## Genotypes are fixed at conception: the litter's potential size is drawn now
+## (demography stream) and each fetus gets one allele per locus from each parent
+## (genetics stream). Birth later delivers the first k of them; no rerolls.
+func _conceive(s: int, fid: int) -> void:
+	var si = a_sp[s]
+	var mid = a_id[s]
+	var n = rng_life.randi_range(p_lmin[si], p_lmax[si])
+	var al := PackedFloat32Array()
+	var cs := PackedByteArray()
+	var ma = r_al.slice(mid * NatureGenetics.A, (mid + 1) * NatureGenetics.A)
+	var fa = r_al.slice(fid * NatureGenetics.A, (fid + 1) * NatureGenetics.A)
+	for k in n:
+		al.append_array(gen.inherit(ma, fa))
+		cs.append(gen.inherit_cosmetic(r_cos[mid], r_cos[fid]))
+	preg_store[mid] = {"father": fid, "n": n, "al": al, "cos": cs}
+
+
 func _count_pop() -> void:
 	pop.fill(0)
 	for s in n:
@@ -2189,10 +2326,31 @@ func _count_pop() -> void:
 			pop[a_sp[s]] += 1
 
 
+## Population history at three resolutions: 5-day samples for the last FINE_YEARS
+## years, seasonal samples and annual samples for all time. Older fine samples are
+## dropped only because the seasonal series already covers them (a presentation /
+## storage resolution change; no animal record is touched). All-time extrema are kept
+## exactly, from every change, not from samples.
 func _sample_pop() -> void:
-	pop_samples.append({"day": int(day_f()), "counts": pop.duplicate()})
-	if pop_samples.size() > 2000:
+	var d = int(round(day_f()))
+	var smp = {"day": d, "counts": pop.duplicate()}
+	pop_samples.append(smp)
+	var keep_from = d - FINE_YEARS * cfg.days_per_year
+	while pop_samples.size() > 0 and int(pop_samples[0]["day"]) < keep_from:
 		pop_samples.remove_at(0)
+	if d % (cfg.days_per_year / 4) == 0:
+		pop_seasons.append(smp)
+	if d % cfg.days_per_year == 0:
+		pop_years.append(smp)
+
+
+func _track_extrema(si: int) -> void:
+	if pop[si] > pop_peak[si]:
+		pop_peak[si] = pop[si]
+		pop_peak_day[si] = day_f()
+	if pop[si] < pop_low[si]:
+		pop_low[si] = pop[si]
+		pop_low_day[si] = day_f()
 
 
 func _season_summary() -> void:
@@ -2261,17 +2419,44 @@ func _commit(kind: String, text: String, ids: Array, significant: bool, extra: D
 
 ## Heritable trait names (research telemetry and the inspector).
 func trait_names() -> Array:
-	return ["size", "speed", "drought"]
+	return NatureGenetics.LOCI
 
 
-## Expressed value of trait k for a living slot.
+## Genotypic value (mean of the two alleles) of locus k for a living slot.
 func trait_of_slot(s: int, k: int) -> float:
-	return [a_gsize[s], a_gspeed[s], a_gdry[s]][k]
+	return trait_of_record(a_id[s], k)
 
 
-## Recorded (birth) value of trait k for any id.
+## Genotypic value of locus k for any id (fixed at conception).
 func trait_of_record(id: int, k: int) -> float:
-	return r_genes[id * 3 + k]
+	return NatureGenetics.genotype(r_al, id * NatureGenetics.A, k)
+
+
+## The two alleles of locus k for any id.
+func alleles_of(id: int, k: int) -> Vector2:
+	var o = id * NatureGenetics.A + 2 * k
+	return Vector2(r_al[o], r_al[o + 1])
+
+
+func color_of(id: int) -> int:
+	return NatureGenetics.color_of(r_cos[id])
+
+
+## Rare inherited coloration: every variant birth is recorded on the animal; the first
+## of each variant per species enters the chronicle once per world.
+func _note_variant(id: int) -> void:
+	var c = NatureGenetics.color_of(r_cos[id])
+	if c == NatureGenetics.COLOR_NORMAL:
+		return
+	var si = r_sp[id]
+	var key = "%d:%d" % [si, c]
+	var word = NatureGenetics.COLOR_WORD[c].to_lower()
+	if not variant_seen.has(key):
+		variant_seen[key] = id
+		_commit("first_variant", "First %s %s recorded in this world: %s, born to %s and %s" % [word, sdata[si]["name"].to_lower(), name_of(id),
+			name_of(r_mother[id]) if r_mother[id] > 0 else "unknown", name_of(r_father[id]) if r_father[id] > 0 else "unknown"], [id], true, {"sp": si})
+	else:
+		_commit("variant", "%s was born %s" % [name_of(id), word], [id], false, {"sp": si})
 
 
 ## Break the simulation <-> boundary reference cycle so both can be freed.
@@ -2302,6 +2487,18 @@ func digest() -> String:
 	ctx.update(a_y.to_byte_array())
 	ctx.update(a_energy.to_byte_array())
 	ctx.update(a_state.to_byte_array())
+	ctx.update(a_hydr.to_byte_array())
+	ctx.update(a_health.to_byte_array())
+	ctx.update(a_age.to_byte_array())
+	ctx.update(a_preg.to_byte_array())
 	ctx.update(r_cause)
-	ctx.update(var_to_bytes([tick, next_id, births_total, deaths_total, carc.size()]))
+	ctx.update(r_death.to_byte_array())
+	ctx.update(r_exit.to_byte_array())
+	ctx.update(r_al.to_byte_array())
+	ctx.update(r_cos)
+	ctx.update(var_to_bytes([tick, next_id, births_total, deaths_total, carc.size(), SCHEMA_VERSION, cfg.boundary_mode, cfg.genetics_version,
+		preg_store.size(), rng.state, rng_life.state, rng_gen.state, rng_fgen.state, rng_bnd.state]))
+	if boundary != null:
+		ctx.update(boundary.res_f.to_byte_array())
+		ctx.update(boundary.res_m.to_byte_array())
 	return ctx.finish().hex_encode().substr(0, 16)

@@ -55,6 +55,20 @@ extends Resource
 @export var think_interval: int = 5          # ticks between decisions per animal (staggered)
 @export var start_density: float = 1.0       # multiplier on species founder counts
 
+@export_group("Genetics")
+## "v1": nine functional diploid loci (size, speed, drought, fertility, longevity,
+## aggression, awareness, camouflage, metabolism). "neutral": alleles are inherited
+## and mutate exactly the same way but are not expressed (every multiplier 1.0), the
+## comparison configuration for measuring selection. See docs/NATURE_GENETICS.md.
+@export_enum("v1", "neutral") var genetics_version: String = "v1"
+@export var gene_founder_sd: float = 0.06       # founder / immigrant allele SD around 1.0
+@export var gene_mutation_p: float = 0.05       # per inherited allele
+@export var gene_mutation_sd: float = 0.04
+@export var gene_min: float = 0.6
+@export var gene_max: float = 1.5
+@export var color_allele_freq: float = 0.02     # founder frequency of each recessive colour allele
+@export var color_mutation_p: float = 0.0001    # per transmission (toggles the allele)
+
 @export_group("Boundary")
 ## How the map edge exchanges animals with the wider land (fixed at world creation).
 ## "closed" (proposed product default): no animals enter or leave; extinction is final.

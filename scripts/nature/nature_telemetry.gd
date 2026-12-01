@@ -420,12 +420,42 @@ func annual() -> Array:
 		ages_alive.append(PackedFloat32Array())
 		regs.append({})
 	var reg_sex := {}                             # "si:r" -> [mature f, mature m]
+	var adults: Array = []                        # [si][k] genotype of mature animals (eligible breeders)
+	var alleles: Array = []                       # [si][k] every allele of living animals
+	var colors: Array = []                        # [si] -> {albino, melanistic, alb_alleles, mel_alleles}
+	for si in S:
+		var ra = []
+		var rl = []
+		for k in tnames.size():
+			ra.append(PackedFloat32Array())
+			rl.append(PackedFloat32Array())
+		adults.append(ra)
+		alleles.append(rl)
+		colors.append({"albino": 0, "melanistic": 0, "alb_alleles": 0, "mel_alleles": 0, "n": 0})
 	for s in sim.n:
 		if sim.a_alive[s] == 0:
 			continue
 		var si = sim.a_sp[s]
+		var id = sim.a_id[s]
+		var mature = not sim._is_juvenile(s)
 		for k in tnames.size():
-			traits[si][k].append(sim.trait_of_slot(s, k))
+			var g = sim.trait_of_slot(s, k)
+			traits[si][k].append(g)
+			if mature:
+				adults[si][k].append(g)
+			var av = sim.alleles_of(id, k)
+			alleles[si][k].append(av.x)
+			alleles[si][k].append(av.y)
+		var c = sim.r_cos[id]
+		var col = NatureGenetics.color_of(c)
+		var cr = colors[si]
+		cr["n"] += 1
+		if col == NatureGenetics.COLOR_ALBINO:
+			cr["albino"] += 1
+		elif col == NatureGenetics.COLOR_MELANIC:
+			cr["melanistic"] += 1
+		cr["alb_alleles"] += int((c & NatureGenetics.ALB_1) != 0) + int((c & NatureGenetics.ALB_2) != 0)
+		cr["mel_alleles"] += int((c & NatureGenetics.MEL_1) != 0) + int((c & NatureGenetics.MEL_2) != 0)
 		ages_alive[si].append(sim.a_age[s])
 		var r = sim.a_region[s]
 		regs[si][r] = int(regs[si].get(r, 0)) + 1
@@ -468,8 +498,13 @@ func annual() -> Array:
 		var a: Array = ages[si]
 		a.sort()
 		var trait_stats = {}
+		var adult_stats = {}
+		var allele_var = {}
 		for k in tnames.size():
 			trait_stats[tnames[k]] = _stats(traits[si][k])
+			adult_stats[tnames[k]] = _stats(adults[si][k])
+			var st = _stats(alleles[si][k])
+			allele_var[tnames[k]] = snappedf(st["sd"] * st["sd"], 0.000001) if st["n"] > 1 else null
 		var br = {}
 		var of = {}
 		for k in tnames.size():
@@ -495,7 +530,8 @@ func annual() -> Array:
 			"female_years": snappedf(fy, 0.01), "births_per_female_year": snappedf(dt["births"][si] / fy, 0.001) if fy > 0.0 else null,
 			"median_age_at_death_days": a[a.size() / 2] if a.size() > 0 else null, "deaths_n": a.size(),
 			"hunt_started": dt["hunt_start"][si], "rushes": dt["rush"][si], "kills": dt["kill"][si], "meat_kg": snappedf(dt["meat_eaten"][si], 0.1),
-			"diet_energy_share": diet, "traits": trait_stats, "breeders": breeder_ids[si].size(), "breeder_traits": br, "offspring_traits": of,
+			"diet_energy_share": diet, "traits": trait_stats, "adult_traits": adult_stats, "allele_variance": allele_var, "colors": colors[si],
+			"breeders": breeder_ids[si].size(), "breeder_traits": br, "offspring_traits": of,
 			"age_days": _stats(aa), "regions": top}
 		var causes = {}
 		for k in range(1, NC):
