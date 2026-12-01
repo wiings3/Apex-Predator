@@ -15,7 +15,15 @@ const ELEV_M := 3000.0           # display scale: normalised elevation -> metres
 var sim: NatureSim
 var land: NatureLand
 var cfg: NatureConfig
-var chron: Array = []
+var chron: Array = []                 # recent significant events (bounded buffer)
+var major: Array = []                 # major events, kept for the whole history (extinctions, returns, droughts...)
+var lin: NatureLineage
+## Lineage bookmarks: observer metadata only (no effect on the simulation or its RNG).
+## root id -> {name, t}. Session-only until world saving exists.
+var bookmarks: Dictionary = {}
+var _lin_prev: Dictionary = {}        # root -> last lineage summary used for lineage events
+var _lin_check_day: int = -1
+const MAJOR_KINDS := ["extinct", "disappear", "recolonize", "drought", "rains", "lake_dry", "lake_recovered", "cap", "first_variant", "intervention"]
 var territory_n := PackedByteArray()
 var _claims_day: int = -1
 var _mirror_seen: Dictionary = {}
@@ -34,6 +42,7 @@ func _init(p_seed: String, p_cfg: NatureConfig = null) -> void:
 	chunk_rev.fill(1)
 	land.drain_changes()
 	territory_n.resize(w * h)
+	lin = NatureLineage.new(sim)
 	_ingest(sim.drain_events())
 	snapshot()
 
@@ -135,6 +144,10 @@ func snapshot() -> void:
 				key = d["juv_glyph"]
 		if sim.a_face[s] == 1:
 			flags |= F_MIRROR
+		if sim.a_col[s] == NatureGenetics.COLOR_ALBINO:
+			flags |= F_ALBINO
+		elif sim.a_col[s] == NatureGenetics.COLOR_MELANIC:
+			flags |= F_MELANIC
 		var tx = clampi(int(sim.a_x[s]), 0, w - 1)
 		var ty = clampi(int(sim.a_y[s]), 0, h - 1)
 		if land.water[ty * w + tx] > 0:
@@ -172,8 +185,22 @@ func _pct(v: float) -> String:
 func _link(id: int) -> String:
 	if id <= 0 or id >= sim.r_sp.size():
 		return "unknown"
-	var dead = "" if sim.slot_of.has(id) else " (dead)"
-	return "[url=%d]%s[/url]%s" % [id, sim.name_of(id), dead]
+	return "[url=%d]%s[/url]%s" % [id, sim.name_of(id), status_mark(id)]
+
+
+## Text mark for an animal's status (alive / dead / departed), not colour alone.
+func status_mark(id: int) -> String:
+	if sim.slot_of.has(id):
+		return ""
+	if sim.r_exit[id] >= 0.0:
+		return " (left map)"
+	return " (dead)"
+
+
+func status_of(id: int) -> String:
+	if sim.slot_of.has(id):
+		return "living"
+	return "departed" if sim.r_exit[id] >= 0.0 else "dead"
 
 
 func entity_info(id: int) -> Dictionary:
@@ -199,7 +226,7 @@ func entity_info(id: int) -> Dictionary:
 	var tx = clampi(int(x), 0, w - 1)
 	var ty = clampi(int(y), 0, h - 1)
 	var ti = ty * w + tx
-	var juv = age < sim.p_mature[si]
+	var juv = age < sim.p_mature[si] * (1.0 + 0.5 * (sim.trait_of_record(id, NatureGenetics.LONGEV) - 1.0) if sim.gen.expressed_on() else 1.0)
 	if alive:
 		rows.append(["Activity", NatureSim.ST_WORD[sim.a_state[s]]])
 	rows.append(["Location", "%d, %d  %s" % [tx, ty, land.region_name(ti)]])
@@ -215,16 +242,22 @@ func entity_info(id: int) -> Dictionary:
 		if sim.a_group[s] > 0:
 			var lead = sim.g_leader.get(sim.a_group[s], 0)
 			rows.append(["Group", "#%d%s" % [sim.a_group[s], "  (leader)" if lead == id else ""]])
-	var g = id * 3
-	rows.append(["Traits", "size %s  speed %s  drought %s" % [_gene(sim.r_genes[g]), _gene(sim.r_genes[g + 1]), _gene(sim.r_genes[g + 2])]])
+	var col = sim.color_of(id)
+	if col != NatureGenetics.COLOR_NORMAL:
+		rows.append(["Colour", NatureGenetics.COLOR_WORD[col].to_lower() + " (inherited)"])
+	var status = status_of(id)
 	var info = {"id": id, "species": d["name"], "sp": sim.keys[si], "key": d["juv_glyph"] if (juv and d["juv_glyph"] != "") else d["glyph"],
-		"alive": alive, "status": "living" if alive else "dead", "stage": "young" if juv else "", "role": "",
-		"tx": tx, "ty": ty, "rows": rows, "lineage": lineage(id)}
-	if not alive:
+		"alive": alive, "status": status, "stage": "young" if juv else "", "role": "",
+		"tx": tx, "ty": ty, "rows": rows, "lineage": lineage(id), "color": col}
+	if status == "dead":
 		info["end_t"] = sim.r_death[id]
 		var cause = NatureSim.CAUSE_WORD[sim.r_cause[id]]
 		var k = sim.r_killer[id]
 		info["end_text"] = "Died: %s%s, aged %s" % [cause, (" by " + sim.name_of(k)) if k > 0 else "", sim.age_text(age)]
+		info["killer"] = k
+	elif status == "departed":
+		info["end_t"] = sim.r_exit[id]
+		info["end_text"] = "Left the map, aged %s. Fate beyond the edge unknown (not recorded as dead)." % sim.age_text(age)
 	return info
 
 
@@ -233,7 +266,8 @@ func _gene(v: float) -> String:
 	return "%+d%%" % p if p != 0 else "avg"
 
 
-## Real recorded family: parents, grandparents, offspring and descendant counts.
+## Real recorded family: parents, grandparents, offspring and (counted by the budgeted
+## lineage job, -1 while counting) unique descendants.
 func lineage(id: int) -> Dictionary:
 	var m = sim.r_mother[id]
 	var f = sim.r_father[id]
@@ -242,23 +276,240 @@ func lineage(id: int) -> Dictionary:
 	for c in ch:
 		if sim.slot_of.has(c):
 			living += 1
-	var desc = 0
-	var desc_alive = 0
-	var q: Array = ch.duplicate()
-	var seen = {}
-	while q.size() > 0 and desc < 5000:
-		var c = q.pop_back()
-		if seen.has(c):
-			continue
-		seen[c] = true
-		desc += 1
-		if sim.slot_of.has(c):
-			desc_alive += 1
-		q.append_array(sim.kids.get(c, []))
+	var desc = -1
+	var desc_alive = -1
+	if ch.is_empty():
+		desc = 0
+		desc_alive = 0
+	else:
+		lin.request(id, 1.0)
+		var r = lin.cache.get(id)
+		if r != null:
+			desc = r["total"]
+			desc_alive = r["living"]
 	return {"founder": sim.r_founder[id] == 1, "immigrant": sim.r_founder[id] == 2, "generation": sim.r_gen[id], "mother": m, "father": f,
 		"grandparents": [sim.r_mother[m] if m > 0 else 0, sim.r_father[m] if m > 0 else 0, sim.r_mother[f] if f > 0 else 0, sim.r_father[f] if f > 0 else 0],
 		"children": ch, "children_alive": living, "descendants": desc, "descendants_alive": desc_alive,
 		"born": sim.r_birth[id], "born_arrived": _arrival_day(id), "born_region": land.regions[sim.r_region[id]]["name"] if sim.r_region[id] >= 0 else ""}
+
+
+## Advance lineage counting by a bounded number of records (called once per frame by
+## the observer; never by the simulation).
+func lineage_tick(budget: int = 3000) -> int:
+	return lin.step(budget)
+
+
+# ---------------------------------------------------------------- genetics view
+## Nine inherited loci (1.00 = species baseline), two columns; colour; optional
+## genotype detail (alleles and colour carrier status).
+func traits_text(id: int, muted: String, show_genotype: bool) -> String:
+	var out = []
+	var names = NatureGenetics.LABEL
+	var expressed = sim.gen.expressed_on()
+	out.append("[color=#%s]TRAITS (1.00 = species baseline%s)[/color]" % [muted, "" if expressed else "; NEUTRAL TEST CONFIG: not expressed"])
+	for k in range(0, NatureGenetics.L, 2):
+		var a = "%-11s %4.2f" % [names[k], sim.trait_of_record(id, k)]
+		var b = ("%-11s %4.2f" % [names[k + 1], sim.trait_of_record(id, k + 1)]) if k + 1 < NatureGenetics.L else ""
+		out.append(a + "  |  " + b)
+	var c = sim.r_cos[id]
+	var col = NatureGenetics.COLOR_WORD[NatureGenetics.color_of(c)]
+	if show_genotype:
+		out.append("Colour      %s  (%s)" % [col, NatureGenetics.carrier_text(c)])
+		var al = []
+		for k in NatureGenetics.L:
+			var v = sim.alleles_of(id, k)
+			al.append("%s %.2f/%.2f" % [names[k].substr(0, 4).to_lower(), v.x, v.y])
+		out.append("[color=#%s]alleles  %s[/color]" % [muted, "  ".join(al)])
+	else:
+		out.append("Colour      %s  [color=#%s](carrier status: [url=act:genes]show genotype[/url])[/color]" % [col, muted])
+	return "\n".join(out)
+
+
+# ---------------------------------------------------------------- family view
+## Parents, the animal, and its children (paged, 50 per page) with both parents of
+## each child; optionally one more generation (grandchildren per child, capped).
+func family_text(id: int, page: int, expand: bool, muted: String) -> String:
+	var out = []
+	var m = sim.r_mother[id]
+	var f = sim.r_father[id]
+	if sim.r_founder[id] == 1:
+		out.append("[color=#%s]Parents[/color]  founder: unknown" % muted)
+	elif sim.r_founder[id] == 2:
+		out.append("[color=#%s]Parents[/color]  immigrant: unknown, never invented" % muted)
+	else:
+		out.append("[color=#%s]Parents[/color]  %s  +  %s" % [muted, _link(m), _link(f) if f > 0 else "unknown"])
+	out.append("      |")
+	out.append("  %s%s  [color=#%s]gen %d[/color]" % [sim.name_of(id), status_mark(id), muted, sim.r_gen[id]])
+	var fp = lin.family_page(id, page)
+	if fp["total"] == 0:
+		out.append("[color=#%s]No recorded offspring.[/color]" % muted)
+		return "\n".join(out)
+	out.append("      |  [color=#%s]%d offspring, page %d of %d[/color]" % [muted, fp["total"], fp["page"] + 1, fp["pages"]])
+	var shown = 0
+	for r in fp["rows"]:
+		var other = r["father"] if r["mother"] == id else r["mother"]
+		var line = "  %s %s  [color=#%s]with %s, %d young[/color]" % [_glyph_mark(r["id"]), _link(r["id"]), muted, sim.name_of(other) if other > 0 else "unknown", r["kids"]]
+		out.append(line)
+		shown += 1
+		if expand and r["kids"] > 0 and shown < 50:
+			var gk: Array = sim.kids.get(r["id"], [])
+			var lst = gk.slice(0, 6).map(func(g): return _link(g))
+			out.append("      [color=#%s]->[/color] %s%s" % [muted, ", ".join(lst), "  (+%d)" % (gk.size() - 6) if gk.size() > 6 else ""])
+			shown += 1
+	var nav = []
+	if fp["page"] > 0:
+		nav.append("[url=act:fampage:%d][PREV][/url]" % (fp["page"] - 1))
+	if fp["page"] < fp["pages"] - 1:
+		nav.append("[url=act:fampage:%d][NEXT][/url]" % (fp["page"] + 1))
+	nav.append("[url=act:famexpand][%s][/url]" % ("COLLAPSE" if expand else "NEXT GENERATION"))
+	out.append("  ".join(nav))
+	return "\n".join(out)
+
+
+## Alive / dead / departed glyph-free marks (text, not colour only).
+func _glyph_mark(id: int) -> String:
+	if sim.slot_of.has(id):
+		return "o"
+	return ">" if sim.r_exit[id] >= 0.0 else "x"
+
+
+# ---------------------------------------------------------------- lineages
+func bookmark(id: int, name: String = "") -> void:
+	if id <= 0 or id >= sim.r_sp.size():
+		return
+	if name == "":
+		name = "%s line" % sim.name_of(id)
+	bookmarks[id] = {"name": name, "t": sim.day_f()}
+	lin.request(id, -1.0)
+
+
+func rename_bookmark(id: int, name: String) -> void:
+	if bookmarks.has(id) and name.strip_edges() != "":
+		bookmarks[id]["name"] = name.strip_edges()
+
+
+func remove_bookmark(id: int) -> void:
+	bookmarks.erase(id)
+	_lin_prev.erase(id)
+
+
+## BBCode lineage summary for a root (budgeted: shows progress while counting).
+func lineage_view_text(root: int, muted: String, trait_k: int) -> String:
+	lin.request(root, 1.0)
+	var r = lin.cache.get(root)
+	var out = []
+	var nm = bookmarks[root]["name"] if bookmarks.has(root) else "Descendants of %s" % sim.name_of(root)
+	out.append("%s  [color=#%s]root %s%s[/color]" % [nm.to_upper(), muted, _link(root), " (bookmarked %s)" % format_time(bookmarks[root]["t"]) if bookmarks.has(root) else ""])
+	if r == null:
+		out.append("[color=#%s]Counting recorded descendants... %d so far[/color]" % [muted, maxi(0, lin.progress(root))])
+		return "\n".join(out)
+	if lin.job.has(root):
+		out.append("[color=#%s](refreshing; figures from %s)[/color]" % [muted, format_time(r["day"])])
+	out.append("Recorded descendants %d    On map %d" % [r["total"], r["living"]])
+	out.append("Deceased %d    Left map / fate unknown %d" % [r["dead"], r["emigrated"]])
+	var regs = r["regions"]
+	out.append("Deepest known descent %d    Regions occupied %d" % [r["max_depth"], regs.size()])
+	out.append("Status: %s" % r["status"])
+	if r["oldest"] > 0:
+		out.append("Oldest recorded %s, %s" % [_link(r["oldest"]), sim.age_text(r["oldest_age"])])
+	if r["largest"] > 0:
+		out.append("Largest recorded %s, peak %.1f kg (observed)" % [_link(r["largest"]), r["largest_mass"]])
+	if r["albino"] + r["melanistic"] > 0:
+		out.append("Rare colour: %d albino (%d living), %d melanistic (%d living)" % [r["albino"], r["albino_living"], r["melanistic"], r["melanistic_living"]])
+	if regs.size() > 0:
+		var rk = regs.keys()
+		rk.sort_custom(func(a, b): return regs[a] > regs[b])
+		out.append("[color=#%s]Where:[/color] %s" % [muted, ", ".join(rk.slice(0, 5).map(func(x): return "%s %d" % [land.regions[x]["name"], regs[x]]))])
+	var tk = NatureGenetics.LOCI[trait_k]
+	out.append("[color=#%s]TRAIT[/color] %s  [url=act:trait:%d][NEXT TRAIT][/url]" % [muted, NatureGenetics.LABEL[trait_k].to_upper(), (trait_k + 1) % NatureGenetics.L])
+	if r["living_n"] >= 10 and r["peer_n"] >= 10:
+		out.append("Living descendants %.2f (n %d)  vs species %.2f (n %d)" % [r["living_means"][trait_k], r["living_n"], r["peer_means"][trait_k], r["peer_n"]])
+	else:
+		out.append("Living descendants vs species: insufficient sample (n %d vs %d; needs 10)" % [r["living_n"], r["peer_n"]])
+	var coh: Array = r["cohorts"]
+	if coh.size() > 0:
+		out.append("[color=#%s]Birth cohorts (mean %s at birth)[/color]" % [muted, tk])
+		var step = maxi(1, int(ceil(coh.size() / 6.0)))
+		for i in range(0, coh.size(), step):
+			var c = coh[i]
+			var v = c["means"][trait_k]
+			var bar = "-".repeat(clampi(int(round((v - 0.8) / 0.05)), 0, 12))
+			out.append("Year %-4d %4.2f %-12s n %d%s" % [c["year"], v, bar, c["n"], "" if c["n"] >= 10 else " (small)"])
+	var liv: Array = r["living_ids"]
+	if liv.size() > 0:
+		out.append("[color=#%s]Follow a living descendant:[/color] %s" % [muted, ", ".join(liv.slice(maxi(0, liv.size() - 5)).map(func(x): return "[url=act:followid:%d]#%d[/url]" % [x, x]))])
+	return "\n".join(out)
+
+
+func lineages_text(muted: String) -> String:
+	if bookmarks.is_empty():
+		return "[color=#%s]No bookmarked lineages. Select an animal and choose [BOOKMARK].[/color]" % muted
+	var out = []
+	var ks = bookmarks.keys()
+	ks.sort()
+	for root in ks:
+		var r = lin.cache.get(root)
+		var tail = "counting..." if r == null else "%d recorded, %d on map" % [r["total"], r["living"]]
+		out.append("[url=act:lineage:%d]%s[/url]  [color=#%s]%s[/color]" % [root, bookmarks[root]["name"], muted, tail])
+	return "\n".join(out)
+
+
+## Lineage events for bookmarked roots (observer metadata, from real records): the
+## death of the root, a new largest descendant, a change in occupied regions, and the
+## absence of all known living members. Checked at most once per simulated 5 days.
+func _check_lineages() -> void:
+	var d = int(sim.day_f())
+	if bookmarks.is_empty() or d / 5 == _lin_check_day:
+		return
+	_lin_check_day = d / 5
+	for root in bookmarks:
+		lin.request(root, 4.0)
+		var r = lin.cache.get(root)
+		if r == null:
+			continue
+		var nm = bookmarks[root]["name"]
+		var prev = _lin_prev.get(root)
+		var regs = r["regions"].keys()
+		regs.sort()
+		if prev != null and prev["day"] != r["day"]:
+			if r["largest"] != prev["largest"] and r["largest"] > 0:
+				_lin_event("%s: new largest recorded descendant %s (%.1f kg)" % [nm, sim.name_of(r["largest"]), r["largest_mass"]], [root, r["largest"]])
+			if r["living"] == 0 and not r["root_alive"] and (prev["living"] > 0 or prev["root_alive"]):
+				_lin_event("%s: no known living members on the map" % nm, [root])
+			elif regs != prev["regs"] and d - int(prev.get("reg_day", -1000)) >= 30:
+				var gained = regs.filter(func(x): return not prev["regs"].has(x)).map(func(x): return land.regions[x]["name"])
+				var lost = prev["regs"].filter(func(x): return not regs.has(x)).map(func(x): return land.regions[x]["name"])
+				if gained.size() + lost.size() > 0:
+					_lin_event("%s: now in %d regions%s%s" % [nm, regs.size(), (", reached " + ", ".join(gained.slice(0, 3))) if gained else "",
+						(", gone from " + ", ".join(lost.slice(0, 3))) if lost else ""], [root])
+					r["reg_day"] = d
+		if prev == null or prev["day"] != r["day"]:
+			_lin_prev[root] = {"day": r["day"], "largest": r["largest"], "living": r["living"], "root_alive": r["root_alive"], "regs": regs,
+				"reg_day": r.get("reg_day", prev.get("reg_day", -1000) if prev != null else -1000)}
+
+
+func _lin_event(text: String, ids: Array) -> void:
+	var e = {"t": sim.day_f(), "kind": "lineage", "text": text, "ids": ids, "significant": true}
+	chron.append(e)
+	if chron.size() > CHRON_CAP:
+		chron.pop_front()
+	event_committed.emit(e)
+
+
+## Is `id` a recorded descendant of a bookmarked root? (bounded upward walk)
+func _bookmarked_ancestor(id: int) -> int:
+	var q = [sim.r_mother[id], sim.r_father[id]]
+	var seen = {}
+	while q.size() > 0 and seen.size() < 3000:
+		var a = q.pop_back()
+		if a <= 0 or seen.has(a):
+			continue
+		seen[a] = true
+		if bookmarks.has(a):
+			return a
+		q.append(sim.r_mother[a])
+		q.append(sim.r_father[a])
+	return 0
 
 
 func _arrival_day(id: int) -> float:
@@ -278,10 +529,10 @@ func lineage_text(id: int, muted: String, light: String) -> String:
 	if L["founder"]:
 		out.append(lab.call("Origin") + "founder, present when the world began")
 	elif L["immigrant"]:
-		out.append(lab.call("Origin") + "arrived from beyond the map edge %s; parents unknown" % format_time(L["born_arrived"]))
+		out.append(lab.call("Origin") + "immigrant, arrived across the map edge %s; parents unknown" % format_time(L["born_arrived"]))
 	else:
 		out.append(lab.call("Born") + "%s in %s" % [format_time(L["born"]), L["born_region"]])
-	out.append(lab.call("Generation") + str(L["generation"]))
+	out.append(lab.call("Known gen") + str(L["generation"]) + ("  (pedigree depth; unknown ancestry before)" if L["generation"] == 0 else ""))
 	if not L["founder"] and not L["immigrant"]:
 		out.append(lab.call("Mother") + _link(L["mother"]))
 		out.append(lab.call("Father") + (_link(L["father"]) if L["father"] > 0 else "unknown"))
@@ -298,7 +549,10 @@ func lineage_text(id: int, muted: String, light: String) -> String:
 		var shown = ch.slice(maxi(0, ch.size() - 8))
 		var more = "" if ch.size() <= 8 else "  (+%d earlier)" % (ch.size() - 8)
 		out.append(lab.call("Offspring") + "%d, %d alive: " % [ch.size(), L["children_alive"]] + ", ".join(shown.map(func(v): return _link(v))) + more)
-		out.append(lab.call("Descendants") + "%d, %d alive" % [L["descendants"], L["descendants_alive"]])
+		if L["descendants"] < 0:
+			out.append(lab.call("Descendants") + "counting...")
+		else:
+			out.append(lab.call("Descendants") + "%d recorded, %d on map" % [L["descendants"], L["descendants_alive"]])
 	return "\n".join(out)
 
 
@@ -417,13 +671,56 @@ func chronicle() -> Array:
 
 func _ingest(evs: Array) -> void:
 	for e in evs:
+		var k = e["kind"]
 		if e.get("significant", false):
 			chron.append(e)
 			if chron.size() > CHRON_CAP:
 				chron.pop_front()
+			if k in MAJOR_KINDS:
+				major.append(e)
+		if not bookmarks.is_empty():
+			if k == "death" and bookmarks.has(int(e["ids"][0])):
+				_lin_event("Lineage root %s died: %s" % [sim.name_of(int(e["ids"][0])), NatureSim.CAUSE_WORD[int(e["cause"])]], [int(e["ids"][0])])
+			elif k == "departure" and bookmarks.has(int(e["ids"][0])):
+				_lin_event("Lineage root %s left the map; fate unknown" % sim.name_of(int(e["ids"][0])), [int(e["ids"][0])])
+			elif k == "variant" or k == "first_variant":
+				var root = _bookmarked_ancestor(int(e["ids"][0]))
+				if root > 0:
+					_lin_event("%s: %s" % [bookmarks[root]["name"], e["text"]], [root, int(e["ids"][0])])
 		event_committed.emit(e)
+	_check_lineages()
+
+
+## Major events kept for the whole history, merged with the recent buffer.
+func chronicle_all() -> Array:
+	var seen = {}
+	var out = []
+	for e in major + chron:
+		var key = "%s|%s|%s" % [e["t"], e["kind"], e["text"]]
+		if seen.has(key):
+			continue
+		seen[key] = true
+		out.append(e)
+	out.sort_custom(func(a, b): return float(a["t"]) < float(b["t"]))
+	return out
 
 
 ## Population samples (every 5 days): [{day, counts}]
 func population_history() -> Array:
-	return sim.pop_samples
+	# seasonal samples before the fine window, then the 5-day samples; each sample
+	# carries its resolution so plots can label it
+	var out = []
+	var first_fine = int(sim.pop_samples[0]["day"]) if sim.pop_samples.size() > 0 else 1 << 30
+	for smp in sim.pop_seasons:
+		if int(smp["day"]) < first_fine:
+			out.append({"day": smp["day"], "counts": smp["counts"], "res": "season"})
+	for smp in sim.pop_samples:
+		out.append({"day": smp["day"], "counts": smp["counts"], "res": "5d"})
+	return out
+
+
+## How the population history is sampled (shown with the graph).
+func population_resolution_text() -> String:
+	if sim.pop_seasons.size() > 0 and sim.pop_samples.size() > 0 and int(sim.pop_seasons[0]["day"]) < int(sim.pop_samples[0]["day"]):
+		return "seasonal samples to %s, then every 5 days" % format_time(float(sim.pop_samples[0]["day"]))
+	return "sampled every 5 days"

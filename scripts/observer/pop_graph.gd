@@ -43,9 +43,12 @@ func _draw() -> void:
 			peak = maxi(peak, smp["counts"][si])
 		var col = cat.pal("light") if si == focus else Color(cat.pal(kind_color(kinds[si] if si < kinds.size() else 0)), 0.45)
 		var pts := PackedVector2Array()
+		var t0 = float(samples[0]["day"])
+		var span = maxf(1.0, float(samples[n - 1]["day"]) - t0)
 		for k in n:
 			var v = float(samples[k]["counts"][si]) / float(peak)
-			pts.append(Vector2(float(k) / float(n - 1) * (size.x - 1.0), (1.0 - v) * (size.y - 2.0) + 1.0))
+			# x is simulated time, so mixed-resolution samples keep a true time axis
+			pts.append(Vector2((float(samples[k]["day"]) - t0) / span * (size.x - 1.0), (1.0 - v) * (size.y - 2.0) + 1.0))
 		draw_polyline(pts, col, 2.0 if si == focus else 1.0)
 	# year ticks along the bottom edge
 	var dpy = 60

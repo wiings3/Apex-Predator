@@ -72,6 +72,23 @@ func color_of(key: String) -> Color:
 	return _colors.get(key, palette.get("alert", Color.RED))
 
 
+## Inherited colour variants drawn from the same fixed palette (no new colours):
+## albino animals are drawn in the pale "light" entry; melanistic animals use the
+## darker neighbour of their role colour.
+const MELANIC_OF := {"herbivore": "dry", "predator": "alert", "aquatic": "shallows", "croc": "grass", "light": "rock"}
+
+
+func variant_color(key: String, albino: bool, melanic: bool) -> Color:
+	if not _built:
+		build()
+	if albino:
+		return palette.get("light", Color.WHITE)
+	if melanic:
+		var role = String(glyphs.get(key, {}).get("color", ""))
+		return palette.get(MELANIC_OF.get(role, "rock"), Color.GRAY)
+	return color_of(key)
+
+
 func pal(name: String) -> Color:
 	return palette.get(name, Color.MAGENTA)
 
