@@ -48,16 +48,27 @@ func _ready() -> void:
 	var bo = UITheme.button("Observe World")
 	bo.pressed.connect(func(): observe_requested.emit())
 	box.add_child(bo)
+	# Natural History edges: closed (default, nothing enters or leaves) or open
+	# (finite populations beyond the edges); fixed when the world is generated
+	var be = UITheme.button("Edges: Closed")
+	be.tooltip_text = "Closed: no animals enter or leave the map. Open: finite populations beyond the edges can arrive, and animals can leave."
+	be.pressed.connect(func():
+		var open = String(Engine.get_meta("nature_boundary", "closed")) != "open"
+		Engine.set_meta("nature_boundary", "open" if open else "closed")
+		be.text = "Edges: Open" if open else "Edges: Closed")
+	if String(Engine.get_meta("nature_boundary", "closed")) == "open":
+		be.text = "Edges: Open"
+	box.add_child(be)
 	var b2 = UITheme.button("Quit")
 	b2.pressed.connect(func(): quit_requested.emit())
 	box.add_child(b2)
 	seed_msg = UITheme.label("", UITheme.MUTED, HORIZONTAL_ALIGNMENT_CENTER)
-	seed_msg.position = Vector2(0, 274)
+	seed_msg.position = Vector2(0, 292)
 	seed_msg.size = Vector2(640, 11)
 	add_child(seed_msg)
 	var c = UITheme.label("WASD Move · Mouse Aim · LMB Bite/Hold · RMB Lunge · Space Submerge · E Roll/Feed · Esc Pause · F11 Fullscreen", UITheme.MUTED, HORIZONTAL_ALIGNMENT_CENTER)
 	c.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	c.position = Vector2(60, 300)
+	c.position = Vector2(60, 312)
 	c.size = Vector2(520, 24)
 	add_child(c)
 

@@ -25,6 +25,7 @@ var eco = null
 var ui_scale: int = 2
 var fixture_mode: bool = false
 var seed_text: String = ""
+var boundary_mode: String = "closed"   # Natural History: closed (default) or open edges
 
 var speed: int = 1
 var paused: bool = false
@@ -102,6 +103,14 @@ func _ready() -> void:
 			river_mode = true
 		elif arg.begins_with("--seed="):
 			seed_text = WorldSeed.parse(arg.substr(7))
+		elif arg.begins_with("--boundary="):
+			boundary_mode = arg.substr(11)
+	if Engine.has_meta("nature_boundary"):
+		boundary_mode = String(Engine.get_meta("nature_boundary"))
+	if has_meta("boundary"):
+		boundary_mode = String(get_meta("boundary"))
+	if not boundary_mode in ["closed", "open"]:
+		boundary_mode = "closed"
 	if has_meta("fixture"):
 		fixture_mode = bool(get_meta("fixture"))
 	if has_meta("seed"):
@@ -118,7 +127,7 @@ func _ready() -> void:
 			seed_text = WorldSeed.random_seed()
 		_nature_pending = 2
 		%Loading.visible = true
-		%Loading.text = "GENERATING WORLD  SEED %s" % seed_text
+		%Loading.text = "GENERATING WORLD  SEED %s  %s EDGES" % [seed_text, boundary_mode.to_upper()]
 	else:
 		if seed_text == "":
 			seed_text = WorldSeed.random_seed()
@@ -462,7 +471,10 @@ func _process(dt: float) -> void:
 		if _nature_pending > 0:
 			_nature_pending -= 1
 			if _nature_pending == 0:
-				_start_world(NatureWorld.new(seed_text))
+				# the boundary mode is fixed when the world is created
+				var ncfg: NatureConfig = load("res://resources/nature/nature.tres").duplicate()
+				ncfg.boundary_mode = boundary_mode
+				_start_world(NatureWorld.new(seed_text, ncfg))
 			return
 		if init:
 			var st = ObserverBoot.step(init, 30.0)
