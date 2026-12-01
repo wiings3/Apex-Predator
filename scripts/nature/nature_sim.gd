@@ -27,6 +27,8 @@ const AQ_PER_TILE := 0.08           # fish a wet tile feeds fully
 const ANG_C := [1.0, 0.764842, 0.764842, 0.169967, 0.169967]
 const ANG_S := [0.0, 0.644218, -0.644218, 0.98545, -0.98545]
 const BREED := {"wet": 0, "rains": 1, "any": 2}
+## Days of water need met by one full meal of meat (F3, provisional).
+const MEAT_WATER_DAYS := 2.0
 const TERR_R := {"lion": 16.0, "leopard": 9.0, "croc": 6.0, "fisheagle": 7.0}
 
 var cfg: NatureConfig
@@ -1186,6 +1188,9 @@ func _hunt(s: int) -> bool:
 func _reachable_prey(s: int, o: int) -> bool:
 	var si = a_sp[s]
 	var oi = _tile(a_x[o], a_y[o])
+	# a bird in flight is out of reach of anything that cannot fly
+	if p_hab[si] != HB.AIR and _airborne(o):
+		return false
 	match keys[si]:
 		"croc":
 			return land.water[oi] > 0 or land.near_d[oi] <= 1
@@ -1207,6 +1212,14 @@ func _reachable_prey(s: int, o: int) -> bool:
 	if p_hab[a_sp[o]] == HB.AIR and land.water[oi] > 0:
 		return false
 	return _can_stand(si, oi % land.W, oi / land.W)
+
+
+## A bird that is flying (moving, soaring, fleeing, or a fish eagle's dive).
+func _airborne(o: int) -> bool:
+	if p_hab[a_sp[o]] != HB.AIR:
+		return false
+	var st = a_state[o]
+	return st == ST.SOAR or st == ST.TRAVEL or st == ST.FLEE or st == ST.WANDER or st == ST.FOLLOW or (st == ST.HUNT and keys[a_sp[o]] == "fisheagle")
 
 
 ## A deep-water tile next to shallows or dry ground (reachable from the edge).
@@ -1255,19 +1268,31 @@ func _think_aquatic(s: int, ti: int) -> void:
 
 
 func _strand_escape(s: int) -> void:
+	# a fish left on drying ground flops toward water it can reach (within 2 tiles),
+	# a bounded distance per decision: no instant relocation. Out of water it loses
+	# health (see _metabolism) and dies stranded if it does not make it.
 	var tx = int(a_x[s])
 	var ty = int(a_y[s])
-	for r in range(1, 3):
-		for dy in range(-r, r + 1):
-			for dx in range(-r, r + 1):
-				if land.inside(tx + dx, ty + dy) and land.water[(ty + dy) * land.W + tx + dx] > 0:
-					a_x[s] = tx + dx + 0.5
-					a_y[s] = ty + dy + 0.5
-					a_tx[s] = a_x[s]
-					a_ty[s] = a_y[s]
-					return
-	# trapped: no water within reach
+	var best = Vector2(-1, -1)
+	var bd = INF
+	for dy in range(-2, 3):
+		for dx in range(-2, 3):
+			if land.inside(tx + dx, ty + dy) and land.water[(ty + dy) * land.W + tx + dx] > 0:
+				var c = Vector2(tx + dx + 0.5, ty + dy + 0.5)
+				var d = c.distance_squared_to(Vector2(a_x[s], a_y[s]))
+				if d < bd:
+					bd = d
+					best = c
 	a_state[s] = ST.IDLE
+	if best.x < 0.0:
+		return                                   # trapped: no water within reach
+	var here = Vector2(a_x[s], a_y[s])
+	var to = here.move_toward(best, 0.6)
+	a_x[s] = to.x
+	a_y[s] = to.y
+	a_tx[s] = to.x
+	a_ty[s] = to.y
+	a_think[s] = mini(a_think[s], 2)
 
 
 # ---- breeding
@@ -1732,6 +1757,9 @@ func _eat_carcass(s: int, dt: float) -> void:
 	var e0 = a_energy[s]
 	a_energy[s] = minf(1.0, a_energy[s] + take / maxf(0.05, meal))
 	tally.add_diet(si, NatureTally.DIET_X + int(c["sp"]), a_energy[s] - e0)
+	# F3: prey bodies are mostly water. A full meal covers about MEAT_WATER_DAYS days of
+	# the eater's water need (grazers already get water from green forage).
+	a_hydr[s] = minf(1.0, a_hydr[s] + take / maxf(0.05, meal) * p_thirst[si] * MEAT_WATER_DAYS)
 	tally.meat_eaten[si] += take
 	tally.carc_eaten += take
 	if a_energy[s] > 0.97:
@@ -2253,6 +2281,9 @@ func _give_birth(s: int) -> void:
 		return
 	var alive_n = slot_of.size()
 	if alive_n >= cfg.max_animals:
+		# blocked by the technical cap: no child is created and the unborn genotypes are
+		# discarded (not kept as a pending pregnancy)
+		preg_store.erase(a_id[s])
 		tally.cap_blocked[si] += 1
 		if not cap_reached:
 			tally.cap_hits += 1
