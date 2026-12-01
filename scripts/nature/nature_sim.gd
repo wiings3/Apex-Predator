@@ -2165,6 +2165,11 @@ func _daily() -> void:
 			continue
 		var si = a_sp[s]
 		a_age[s] += 1.0
+		# water rising under a resting / grazing / drinking land animal or bird: it
+		# decides again this tick (and leaves deep water) instead of staying put
+		if (p_hab[si] == HB.LAND or p_hab[si] == HB.AIR) and (a_state[s] == ST.REST or a_state[s] == ST.GRAZE or a_state[s] == ST.DRINK) \
+				and land.water[_tile(a_x[s], a_y[s])] == 2:
+			a_think[s] = 0
 		# ageing: Gompertz hazard, half the cohort gone by the species' lifespan
 		var L = p_life[si]
 		var b = 6.0 / L
