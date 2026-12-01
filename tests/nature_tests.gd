@@ -92,7 +92,7 @@ func _run() -> void:
 				var wt = land.water[sim._tile(sim.a_x[s2], sim.a_y[s2])]
 				var st = sim.a_state[s2]
 				samples += 1
-				if hab == NatureSim.HB.LAND and wt > 0 and (st == NatureSim.ST.HUNT or st == NatureSim.ST.STALK):
+				if hab == NatureSim.HB.LAND and wt == 2 and (st == NatureSim.ST.HUNT or st == NatureSim.ST.STALK):
 					wet_hunt += 1
 				if (hab == NatureSim.HB.LAND or hab == NatureSim.HB.AIR) and wt == 2 and (st == NatureSim.ST.REST or st == NatureSim.ST.DRINK or st == NatureSim.ST.GRAZE):
 					deep_rest += 1
@@ -106,8 +106,39 @@ func _run() -> void:
 			deaths[NatureSim.CAUSE_WORD[e["cause"]]] = int(deaths.get(NatureSim.CAUSE_WORD[e["cause"]], 0)) + 1
 		elif e["kind"] == "birth":
 			births += 1
-	check("land hunters never hunt in water", wet_hunt == 0, "%d of %d samples" % [wet_hunt, samples])
+	check("land hunters never hunt in deep water", wet_hunt == 0, "%d of %d samples" % [wet_hunt, samples])
 	check("no land animal or bird rests, drinks or grazes in deep water", deep_rest == 0, "%d of %d samples" % [deep_rest, samples])
+	# wading: a land animal steps into shallows by the shore, never further out into a lake
+	var lion_s = -1
+	for s3 in sim.n:
+		if sim.a_alive[s3] == 1 and sim.keys[sim.a_sp[s3]] == "lion":
+			lion_s = s3
+			break
+	var far_t = -1
+	for i in land.water.size():
+		if land.water[i] == 1 and sim._dry_dist(i % land.W, i / land.W) >= 6:
+			far_t = i
+			break
+	var wade_ok = lion_s >= 0 and far_t >= 0
+	if wade_ok:
+		var si3 = sim.a_sp[lion_s]
+		var saved = sim.a_state[lion_s]
+		sim.a_state[lion_s] = NatureSim.ST.TRAVEL
+		var fx = far_t % land.W
+		var fy = far_t / land.W
+		# the neighbour one ring nearer the shore
+		var nb = Vector2i(-1, -1)
+		for dy in range(-1, 2):
+			for dx in range(-1, 2):
+				if land.inside(fx + dx, fy + dy) and sim._dry_dist(fx + dx, fy + dy) < sim._dry_dist(fx, fy):
+					nb = Vector2i(fx + dx, fy + dy)
+		var v = Vector2(fx - nb.x, fy - nb.y).normalized()
+		var out_ok = sim._passable(lion_s, si3, nb.x + 0.5, nb.y + 0.5, fx + 0.5, fy + 0.5, v.x, v.y)
+		var back_ok = sim._passable(lion_s, si3, fx + 0.5, fy + 0.5, nb.x + 0.5, nb.y + 0.5, -v.x, -v.y)
+		sim.a_state[lion_s] = saved
+		check("land animals walk back toward the shore but not further out into a lake", nb.x >= 0 and not out_ok and back_ok, "tile %d,%d out %s back %s" % [fx, fy, out_ok, back_ok])
+	else:
+		print("SKIP lake wading check: no lion or no shallow tile 6+ tiles from shore in this world")
 	check("births happen", births > 0, "%d litters" % births)
 	check("deaths happen with recorded causes", deaths.size() >= 2, str(deaths))
 	check("the landscape changes on its own (water, vegetation)", tiles_changed > 0, "%d tile class changes" % tiles_changed)

@@ -394,7 +394,10 @@ func _draw_entities(ci: CanvasItem) -> void:
 		var p = Vector2(g["cx"] * c, g["cy"] * c)
 		var f = world.e_flags[i]
 		ci.draw_rect(Rect2(p, Vector2(c, c)), backing if f & ObsWorld.F_WATER else Color.BLACK)
-		_glyph(ci, world.e_key[i], p, c, (f & ObsWorld.F_MIRROR) != 0)
+		var vc = null
+		if f & (ObsWorld.F_ALBINO | ObsWorld.F_MELANIC):
+			vc = cat.variant_color(world.e_key[i], (f & ObsWorld.F_ALBINO) != 0, (f & ObsWorld.F_MELANIC) != 0)
+		_glyph(ci, world.e_key[i], p, c, (f & ObsWorld.F_MIRROR) != 0, vc)
 		if g["n"] > 1:
 			# crowd marker: one native pixel in the top-right padding
 			ci.draw_rect(Rect2(p + Vector2(c - px, 0), Vector2(px, px)), marker)

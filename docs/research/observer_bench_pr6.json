@@ -1,0 +1,78 @@
+{
+  "cases": [
+    {
+      "case": "aggregate, wildlife on",
+      "cell_px": 10,
+      "entity_glyphs_drawn": 1458,
+      "fps_median": 18.1,
+      "median_ms": 55.16,
+      "p95_ms": 68.25,
+      "script_cpu_median_ms": 3.69,
+      "script_cpu_p95_ms": 5.76,
+      "tiles_per_cell": 3,
+      "visible_cells": 17472
+    },
+    {
+      "case": "1x",
+      "cell_px": 10,
+      "entity_glyphs_drawn": 535,
+      "fps_median": 14.6,
+      "median_ms": 68.31,
+      "p95_ms": 80.6,
+      "script_cpu_median_ms": 4.23,
+      "script_cpu_p95_ms": 5.83,
+      "tiles_per_cell": 1,
+      "visible_cells": 17472
+    },
+    {
+      "case": "2x",
+      "cell_px": 20,
+      "entity_glyphs_drawn": 98,
+      "fps_median": 22.1,
+      "median_ms": 45.15,
+      "p95_ms": 55.15,
+      "script_cpu_median_ms": 3.53,
+      "script_cpu_p95_ms": 5.76,
+      "tiles_per_cell": 1,
+      "visible_cells": 4320
+    },
+    {
+      "case": "4x",
+      "cell_px": 40,
+      "entity_glyphs_drawn": 23,
+      "fps_median": 29.4,
+      "median_ms": 34.01,
+      "p95_ms": 41.03,
+      "script_cpu_median_ms": 3.36,
+      "script_cpu_p95_ms": 5.01,
+      "tiles_per_cell": 1,
+      "visible_cells": 1056
+    },
+    {
+      "case": "baseline: map hidden, UI only",
+      "cell_px": 20,
+      "entity_glyphs_drawn": 0,
+      "fps_median": 52.8,
+      "median_ms": 18.95,
+      "p95_ms": 23.19,
+      "script_cpu_median_ms": 3.33,
+      "script_cpu_p95_ms": 4.7,
+      "tiles_per_cell": 1,
+      "visible_cells": 4320
+    }
+  ],
+  "cores": 4,
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "driver": "Mesa",
+  "entities": 2000,
+  "fixture_tick_ms": 4.89,
+  "frames_per_case": 300,
+  "godot": "4.5.1-stable (official)",
+  "memory_static_mb": 47.5,
+  "nodes": 203.0,
+  "objects": 1820.0,
+  "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+  "resolution": "1920x1080",
+  "tiles": "256x256",
+  "video_mem_mb": 28.1
+}

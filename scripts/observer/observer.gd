@@ -25,6 +25,7 @@ var eco = null
 var ui_scale: int = 2
 var fixture_mode: bool = false
 var seed_text: String = ""
+var boundary_mode: String = "closed"   # Natural History: closed (default) or open edges
 
 var speed: int = 1
 var paused: bool = false
@@ -60,6 +61,19 @@ var stats_text: RichTextLabel = null
 var place_label: Label = null
 var _hover_tile := Vector2i(-1, -1)
 var _stats_acc: float = 0.0
+## Natural History inspector pages and side panel modes (observer state only).
+var insp_mode: String = "record"     # record / traits / family / lineage
+var show_genotype: bool = false
+var fam_page: int = 0
+var fam_expand: bool = false
+var lineage_root: int = 0
+var lineage_trait: int = 0
+var stats_mode: String = "pop"       # pop / lineages / chronicle
+var chron_filter: String = "all"     # all / major / species / lineage / variant / climate
+var rename_edit: LineEdit = null
+const CHRON_FILTERS := ["all", "major", "species", "lineage", "variant", "climate"]
+const CLIMATE_KINDS := ["drought", "rains", "lake_dry", "lake_low", "lake_recovered", "fire", "season", "intervention"]
+const POP_KINDS := ["extinct", "disappear", "recolonize", "cap", "arrival", "departure"]
 
 
 func _enter_tree() -> void:
@@ -89,6 +103,14 @@ func _ready() -> void:
 			river_mode = true
 		elif arg.begins_with("--seed="):
 			seed_text = WorldSeed.parse(arg.substr(7))
+		elif arg.begins_with("--boundary="):
+			boundary_mode = arg.substr(11)
+	if Engine.has_meta("nature_boundary"):
+		boundary_mode = String(Engine.get_meta("nature_boundary"))
+	if has_meta("boundary"):
+		boundary_mode = String(get_meta("boundary"))
+	if not boundary_mode in ["closed", "open"]:
+		boundary_mode = "closed"
 	if has_meta("fixture"):
 		fixture_mode = bool(get_meta("fixture"))
 	if has_meta("seed"):
@@ -105,7 +127,7 @@ func _ready() -> void:
 			seed_text = WorldSeed.random_seed()
 		_nature_pending = 2
 		%Loading.visible = true
-		%Loading.text = "GENERATING WORLD  SEED %s" % seed_text
+		%Loading.text = "GENERATING WORLD  SEED %s  %s EDGES" % [seed_text, boundary_mode.to_upper()]
 	else:
 		if seed_text == "":
 			seed_text = WorldSeed.random_seed()
@@ -224,8 +246,12 @@ func _build_stats_panel() -> void:
 	stats_panel.custom_minimum_size = Vector2(170 * ui_scale, 0)
 	var box = VBoxContainer.new()
 	stats_panel.add_child(box)
-	var t = Label.new()
-	t.text = "POPULATIONS"
+	var t = RichTextLabel.new()
+	t.name = "StatsModes"
+	t.bbcode_enabled = true
+	t.fit_content = true
+	t.scroll_active = false
+	t.meta_clicked.connect(func(m): _on_stats_meta(String(m)))
 	box.add_child(t)
 	pop_graph = PopGraph.new()
 	pop_graph.cat = cat
@@ -235,7 +261,7 @@ func _build_stats_panel() -> void:
 	stats_text.bbcode_enabled = true
 	stats_text.fit_content = true
 	stats_text.scroll_active = false
-	stats_text.meta_clicked.connect(func(m): _focus_species(String(m)))
+	stats_text.meta_clicked.connect(func(m): _on_stats_meta(String(m)))
 	var sc = ScrollContainer.new()
 	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -258,6 +284,21 @@ func toggle_stats() -> void:
 	_refresh_stats()
 
 
+func _on_stats_meta(m: String) -> void:
+	if m.begins_with("mode:"):
+		stats_mode = m.substr(5)
+		_refresh_stats()
+	elif m.begins_with("filter:"):
+		chron_filter = m.substr(7)
+		_refresh_stats()
+	elif m.begins_with("act:"):
+		_on_link(m)
+	elif m.is_valid_int():
+		_on_link(m)
+	else:
+		_focus_species(m)
+
+
 func _focus_species(key: String) -> void:
 	var keys = world.species_keys()
 	var i = keys.find(key)
@@ -275,12 +316,25 @@ func _refresh_stats() -> void:
 		return
 	var sim: NatureSim = world.sim
 	var focus = sim.keys.find(map.overlay_species)
+	var modes = []
+	for m in [["pop", "POPULATIONS"], ["lineages", "LINEAGES"], ["chronicle", "CHRONICLE"]]:
+		modes.append("[url=mode:%s][color=#%s]%s[/color][/url]" % [m[0], _hex("light") if stats_mode == m[0] else _hex("rock"), m[1]])
+	var hdr = stats_panel.find_child("StatsModes", true, false)
+	hdr.text = " ".join(modes)
+	pop_graph.visible = stats_mode == "pop"
+	if stats_mode == "lineages":
+		stats_text.text = world.lineages_text(_hex("rock"))
+		return
+	if stats_mode == "chronicle":
+		stats_text.text = _chronicle_text(focus)
+		return
 	pop_graph.samples = world.population_history()
 	pop_graph.focus = focus
 	pop_graph.kinds = sim.p_kind
 	pop_graph.queue_redraw()
 	var muted = _hex("rock")
-	var lines = ["[color=#%s]%s  %d animals  %d born, %d died[/color]" % [muted, world.time_text().to_lower(), sim.alive_count(), sim.births_total, sim.deaths_total]]
+	var lines = ["[color=#%s]%s  %d animals  %d born, %d died  %s world[/color]" % [muted, world.time_text().to_lower(), sim.alive_count(), sim.births_total, sim.deaths_total, sim.cfg.boundary_mode],
+		"[color=#%s]%s[/color]" % [muted, world.population_resolution_text()]]
 	for si in sim.S:
 		var k = sim.keys[si]
 		var c = sim.pop[si]
@@ -290,8 +344,52 @@ func _refresh_stats() -> void:
 	stats_text.text = "\n".join(lines)
 
 
+## Chronicle (major events for the whole history plus the recent buffer), filtered.
+func _chronicle_text(focus: int) -> String:
+	var muted = _hex("rock")
+	var f = []
+	for k in CHRON_FILTERS:
+		var label = k.to_upper() if k != "species" else (world.sim.sdata[focus]["name"].to_upper() if focus >= 0 else "SPECIES")
+		f.append("[url=filter:%s][color=#%s]%s[/color][/url]" % [k, _hex("light") if chron_filter == k else muted, label])
+	var out = [" ".join(f)]
+	var all: Array = world.chronicle_all()
+	var shown = []
+	var sim: NatureSim = world.sim
+	for i in range(all.size() - 1, -1, -1):
+		var e = all[i]
+		var k = String(e["kind"])
+		var ok = true
+		match chron_filter:
+			"major":
+				ok = k in NatureWorld.MAJOR_KINDS
+			"species":
+				ok = focus >= 0 and (int(e.get("sp", -1)) == focus or e["ids"].any(func(x): return x > 0 and x < sim.r_sp.size() and sim.r_sp[x] == focus))
+			"lineage":
+				ok = k == "lineage"
+			"variant":
+				ok = k in ["variant", "first_variant"]
+			"climate":
+				ok = k in CLIMATE_KINDS
+		if ok:
+			shown.append(e)
+			if shown.size() >= 120:
+				break
+	for e in shown:
+		var link = ""
+		if e["ids"].size() > 0 and int(e["ids"][0]) > 0:
+			link = " [url=%d][color=#%s]>[/color][/url]" % [int(e["ids"][0]), muted]
+		out.append("[color=#%s]%s[/color]  %s%s" % [muted, world.format_time(e["t"]), e["text"], link])
+	if shown.is_empty():
+		out.append("[color=#%s]Nothing recorded for this filter yet.[/color]" % muted)
+	return "\n".join(out)
+
+
 func _on_link(meta) -> void:
-	var id = int(String(meta))
+	var m = String(meta)
+	if m.begins_with("act:"):
+		_on_action(m.substr(4))
+		return
+	var id = int(m)
 	if id <= 0:
 		return
 	select_entity(id)
@@ -299,6 +397,66 @@ func _on_link(meta) -> void:
 	if i >= 0:
 		map.cam = Vector2(world.e_tx[i] + 0.5, world.e_ty[i] + 0.5)
 		map.clamp_cam()
+
+
+## Inspector actions (Natural History lineage and genetics views).
+func _on_action(a: String) -> void:
+	var parts = a.split(":")
+	match parts[0]:
+		"mode":
+			insp_mode = parts[1]
+			fam_page = 0
+			if insp_mode == "lineage":
+				lineage_root = selected_id
+		"genes":
+			show_genotype = not show_genotype
+		"fampage":
+			fam_page = int(parts[1])
+		"famexpand":
+			fam_expand = not fam_expand
+		"trait":
+			lineage_trait = int(parts[1])
+		"bookmark":
+			if world.bookmarks.has(selected_id):
+				world.remove_bookmark(selected_id)
+			else:
+				world.bookmark(selected_id)
+		"rename":
+			_show_rename(int(parts[1]))
+			return
+		"lineage":
+			# open a bookmarked lineage from the side panel
+			lineage_root = int(parts[1])
+			insp_mode = "lineage"
+			select_entity(lineage_root)
+			return
+		"followid":
+			# explicit: follow a chosen living descendant (never automatic)
+			var id = int(parts[1])
+			insp_mode = "record"
+			_on_link(str(id))
+			if world.entity_alive(id):
+				following = true
+				_update_follow()
+	_refresh_inspector()
+
+
+func _show_rename(root: int) -> void:
+	if rename_edit == null:
+		rename_edit = LineEdit.new()
+		rename_edit.name = "RenameEdit"
+		rename_edit.placeholder_text = "lineage name"
+		rename_edit.max_length = 40
+		rename_edit.text_submitted.connect(func(t):
+			world.rename_bookmark(int(rename_edit.get_meta("root")), t)
+			rename_edit.visible = false
+			_refresh_inspector()
+			_refresh_stats())
+		%InspBody.add_sibling(rename_edit)
+	rename_edit.set_meta("root", root)
+	rename_edit.text = world.bookmarks[root]["name"] if world.bookmarks.has(root) else ""
+	rename_edit.visible = true
+	rename_edit.grab_focus()
 
 
 func _sync_view_size() -> void:
@@ -313,7 +471,10 @@ func _process(dt: float) -> void:
 		if _nature_pending > 0:
 			_nature_pending -= 1
 			if _nature_pending == 0:
-				_start_world(NatureWorld.new(seed_text))
+				# the boundary mode is fixed when the world is created
+				var ncfg: NatureConfig = load("res://resources/nature/nature.tres").duplicate()
+				ncfg.boundary_mode = boundary_mode
+				_start_world(NatureWorld.new(seed_text, ncfg))
 			return
 		if init:
 			var st = ObserverBoot.step(init, 30.0)
@@ -349,6 +510,8 @@ func _process(dt: float) -> void:
 		_insp_acc = 0.0
 		_refresh_inspector()
 	_refresh_top()
+	if world is NatureWorld:
+		world.lineage_tick(4000)          # bounded lineage counting per frame
 	_stats_acc += dt
 	if _stats_acc >= 1.0:
 		_stats_acc = 0.0
@@ -550,6 +713,9 @@ func _hover(t: Vector2i) -> void:
 func select_entity(id: int) -> void:
 	if id != selected_id:
 		following = false
+		fam_page = 0
+		if insp_mode == "lineage" and id != lineage_root:
+			lineage_root = id
 	selected_id = id
 	selected_tile = Vector2i(-1, -1)
 	notice = ""
@@ -779,6 +945,39 @@ func _hex(name: String) -> String:
 	return cat.pal(name).to_html(false)
 
 
+## Natural History inspector: page links, then the chosen page.
+func _nature_pages(info: Dictionary) -> String:
+	var muted = _hex("rock")
+	var light = _hex("light")
+	var tabs = []
+	for m in [["record", "RECORD"], ["traits", "TRAITS"], ["family", "FAMILY"], ["lineage", "LINEAGE"]]:
+		tabs.append("[url=act:mode:%s][color=#%s]%s[/color][/url]" % [m[0], light if insp_mode == m[0] else muted, m[1]])
+	var marked = world.bookmarks.has(selected_id)
+	tabs.append("[url=act:bookmark][color=#%s]%s[/color][/url]" % [_hex("croc"), "[UNMARK]" if marked else "[BOOKMARK]"])
+	if marked:
+		tabs.append("[url=act:rename:%d][color=#%s][RENAME][/color][/url]" % [selected_id, muted])
+	var body = " ".join(tabs) + "\n"
+	match insp_mode:
+		"traits":
+			body += world.traits_text(selected_id, muted, show_genotype) + "\n"
+		"family":
+			body += world.family_text(selected_id, fam_page, fam_expand, muted) + "\n"
+		"lineage":
+			if lineage_root == 0:
+				lineage_root = selected_id
+			body += world.lineage_view_text(lineage_root, muted, lineage_trait) + "\n"
+		_:
+			body += "[color=#%s]FAMILY[/color]\n%s\n" % [light, world.lineage_text(selected_id, muted, light)]
+	# an archived (dead or departed) animal: offer, never impose, a living descendant
+	if not info.get("alive", false) and world.sim.kids.has(selected_id):
+		world.lin.request(selected_id, 1.0)
+		var r = world.lin.cache.get(selected_id)
+		if r != null and r["living_ids"].size() > 0:
+			var d = r["living_ids"][r["living_ids"].size() - 1]
+			body += "[url=act:followid:%d][color=#%s][FOLLOW LIVING DESCENDANT #%d][/color][/url]\n" % [d, _hex("croc"), d]
+	return body
+
+
 func _refresh_inspector() -> void:
 	if not %Inspector.visible or world == null:
 		return
@@ -811,7 +1010,7 @@ func _refresh_inspector() -> void:
 			for r in info.get("rows", []):
 				body += "[color=#%s]%s[/color]  %s\n" % [_hex("rock"), r[0], r[1]]
 			if world is NatureWorld:
-				body += "[color=#%s]FAMILY[/color]\n%s\n" % [_hex("light"), world.lineage_text(selected_id, _hex("rock"), _hex("light"))]
+				body += _nature_pages(info)
 			elif status in ["dead", "departed"]:
 				body += "[color=#%s]Descendants[/color]  none recorded\n" % _hex("rock")
 			if notice != "":

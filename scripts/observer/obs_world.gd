@@ -35,6 +35,8 @@ var e_flags := PackedInt32Array()
 const F_MIRROR := 1
 const F_WATER := 2
 const F_JUVENILE := 4
+const F_ALBINO := 8                     # inherited coloration (Natural History genetics)
+const F_MELANIC := 16
 var snapshot_tick: int = -1
 
 # evidence snapshot: {key, tx, ty, id}

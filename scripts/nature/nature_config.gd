@@ -54,3 +54,30 @@ extends Resource
 @export var max_animals: int = 4000
 @export var think_interval: int = 5          # ticks between decisions per animal (staggered)
 @export var start_density: float = 1.0       # multiplier on species founder counts
+
+@export_group("Genetics")
+## "v1": nine functional diploid loci (size, speed, drought, fertility, longevity,
+## aggression, awareness, camouflage, metabolism). "neutral": alleles are inherited
+## and mutate exactly the same way but are not expressed (every multiplier 1.0), the
+## comparison configuration for measuring selection. See docs/NATURE_GENETICS.md.
+@export_enum("v1", "neutral") var genetics_version: String = "v1"
+@export var gene_founder_sd: float = 0.06       # founder / immigrant allele SD around 1.0
+@export var gene_mutation_p: float = 0.05       # per inherited allele
+@export var gene_mutation_sd: float = 0.04
+@export var gene_min: float = 0.6
+@export var gene_max: float = 1.5
+@export var color_allele_freq: float = 0.02     # founder frequency of each recessive colour allele
+@export var color_mutation_p: float = 0.0001    # per transmission (toggles the allele)
+
+@export_group("Boundary")
+## How the map edge exchanges animals with the wider land (fixed at world creation).
+## "closed" (proposed product default): no animals enter or leave; extinction is final.
+## "open": finite external reservoirs per species and edge (NatureBoundary).
+## "legacy_baseline": DEVELOPER COMPARISON ONLY - the old "scarce species get immigrants"
+## rescue rule (below 20% of founders, 6% daily chance). Not a production mode.
+@export_enum("closed", "open", "legacy_baseline") var boundary_mode: String = "closed"
+@export var open_entry_p: float = 0.02         # daily entry chance x habitat quality x source pressure
+@export var open_recruit_rate: float = 0.10    # per season, x N x (1 - N/K) x edge climate
+@export var open_mortality_rate: float = 0.03  # per season, x N
+@export var open_capacity_mult: float = 2.0    # reservoir K = this x initial count
+@export var open_seed_frac: float = 0.5        # reservoir seed = founders x this, split over eligible edges
