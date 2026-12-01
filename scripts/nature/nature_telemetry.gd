@@ -80,10 +80,8 @@ func ingest(evs: Array) -> void:
 		match e["kind"]:
 			"death":
 				var id = int(e["ids"][0])
-				var fs: Dictionary = sim.final_state.get(id, {})
-				if not fs.is_empty():
-					var r = land.region[sim._tile(float(fs["x"]), float(fs["y"]))]
-					reg_deaths[r * S + sim.r_sp[id]] += 1
+				var r = land.region[sim._tile(sim.r_dx[id], sim.r_dy[id])]
+				reg_deaths[r * S + sim.r_sp[id]] += 1
 			"birth":
 				var si = int(e["sp"])
 				for id in e["ids"]:

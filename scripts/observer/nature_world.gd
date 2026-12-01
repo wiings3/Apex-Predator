@@ -38,6 +38,11 @@ func _init(p_seed: String, p_cfg: NatureConfig = null) -> void:
 	snapshot()
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE and sim != null:
+		sim.dispose()
+
+
 # ---------------------------------------------------------------- time
 func sim_time() -> float:
 	return sim.day_f()
@@ -188,10 +193,9 @@ func entity_info(id: int) -> Dictionary:
 		y = sim.a_y[s]
 		age = sim.a_age[s]
 	else:
-		st = sim.final_state.get(id, {})
-		x = float(st.get("x", 0.0))
-		y = float(st.get("y", 0.0))
-		age = float(st.get("age", 0.0))
+		x = sim.r_dx[id]
+		y = sim.r_dy[id]
+		age = sim.r_dage[id]
 	var tx = clampi(int(x), 0, w - 1)
 	var ty = clampi(int(y), 0, h - 1)
 	var ti = ty * w + tx

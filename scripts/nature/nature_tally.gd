@@ -49,6 +49,7 @@ var carc_eaten: float = 0.0               # kg removed by feeding
 var carc_decayed: float = 0.0             # kg lost to decay
 var carc_n: int = 0
 var cap_hits: int = 0
+var cap_denied_entry: int = 0             # open-world admissions refused by the live cap (source not debited)
 
 
 func setup(p_s: int, p_nc: int) -> void:
@@ -87,7 +88,7 @@ func snapshot() -> Dictionary:
 		"mate_no_partner": mate_no_partner.duplicate(), "hunt_start": hunt_start.duplicate(), "rush": rush.duplicate(),
 		"kill": kill.duplicate(), "abandon": abandon.duplicate(), "pp_attempt": pp_attempt.duplicate(), "pp_kill": pp_kill.duplicate(),
 		"diet": diet.duplicate(), "meat_eaten": meat_eaten.duplicate(),
-		"carc_created": carc_created, "carc_eaten": carc_eaten, "carc_decayed": carc_decayed, "carc_n": carc_n, "cap_hits": cap_hits,
+		"carc_created": carc_created, "carc_eaten": carc_eaten, "carc_decayed": carc_decayed, "carc_n": carc_n, "cap_hits": cap_hits, "cap_denied_entry": cap_denied_entry,
 	}
 
 

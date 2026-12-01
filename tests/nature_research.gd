@@ -155,6 +155,7 @@ func _init() -> void:
 	_write_summary()
 	for f in files.values():
 		f.close()
+	sim.dispose()
 	if not quiet:
 		print("done: %d ticks in %.1f s, digest %s, failures %d" % [sim.tick, meta["elapsed_s"], meta["final_digest"], tel.failures.size()])
 	quit(1 if tel.failures.size() > 0 else 0)

@@ -42,8 +42,7 @@ func _init() -> void:
 			if e["kind"] == "death" and e["cause"] == NatureSim.C.PREDATION and e["ids"].size() > 1:
 				var killer = e["ids"][1]
 				var ksi = sim.r_sp[killer]
-				var fs = sim.final_state.get(e["ids"][0], {})
-				var ti = sim._tile(float(fs.get("x", 0)), float(fs.get("y", 0)))
+				var ti = sim._tile(sim.r_dx[e["ids"][0]], sim.r_dy[e["ids"][0]])
 				if sim.p_hab[ksi] == NatureSim.HB.LAND and sim.land.water[ti] > 0:
 					var kk = sim.keys[ksi] + " killed " + sim.keys[sim.r_sp[e["ids"][0]]] + " in water"
 					bad[kk] = int(bad.get(kk, 0)) + 1

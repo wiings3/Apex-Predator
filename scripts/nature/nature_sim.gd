@@ -111,6 +111,7 @@ var a_cf := PackedFloat32Array()       # metabolic cost factor (size gene ^ 0.75
 var a_goal := PackedByteArray()        # 0 none, 1 food, 2 water, 3 carcass
 var a_last := PackedInt32Array()       # tick of the last upkeep
 var a_rush := PackedByteArray()        # 1 = this rush will end in a kill (rolled at its start)
+var a_exit := PackedByteArray()        # open worlds: 1 + edge this travel leads out across, 0 = none
 var free_slots := PackedInt32Array()
 var slot_of: Dictionary = {}           # id -> slot (living animals)
 var dead_slots := PackedInt32Array()   # freed at the end of the tick
@@ -129,7 +130,11 @@ var r_founder := PackedByteArray([0])
 var r_region := PackedInt32Array([-1])     # where born / founded
 var r_genes := PackedFloat32Array([1.0, 1.0, 1.0])
 var kids: Dictionary = {}                  # id -> Array[int]
-var final_state: Dictionary = {}           # id -> {x, y, energy, hydr, health, age, state}
+var r_exit := PackedFloat32Array([-1.0])   # day the animal left the map (open worlds), -1 = never
+var r_dx := PackedFloat32Array([0.0])      # where it died / left
+var r_dy := PackedFloat32Array([0.0])
+var r_dage := PackedFloat32Array([0.0])    # age (days) at death / departure
+var r_peak := PackedFloat32Array([0.0])    # observed peak body mass, kg (updated daily while alive)
 var hist: Dictionary = {}                  # id -> Array[{t, kind, text, ids}]
 const HIST_CAP := 60
 
@@ -157,7 +162,12 @@ var pop := PackedInt32Array()               # living per species
 var pop_peak := PackedInt32Array()
 var pop_samples: Array = []                 # [{day, counts: PackedInt32Array}]
 var cap_reached: bool = false
-var extinct := PackedByteArray()
+var extinct := PackedByteArray()           # no living members on the map right now
+var ext_day := PackedFloat32Array()         # day the species last disappeared from the map (-1 = never)
+var ext_last := PackedInt32Array()          # last individual's id at that moment
+var boundary: NatureBoundary = null         # open worlds only
+var rng_bnd := RandomNumberGenerator.new()  # boundary exchange stream
+const SCHEMA_VERSION := 2
 var stat: Dictionary = {}                  # dev counters: "<species>:<what>" -> n
 var tally := NatureTally.new()             # research counters (write-only from the simulation)
 
@@ -178,6 +188,7 @@ func _init(p_cfg: NatureConfig, p_seed: String, p_tab: NatureSpeciesTable = null
 	land = NatureLand.new(cfg, seed_text)
 	rng = land.rng("behaviour")
 	rng_life = land.rng("life")
+	rng_bnd = land.rng("boundary")
 	_load_species()
 
 
@@ -253,6 +264,9 @@ func _load_species() -> void:
 	pop.resize(S)
 	pop_peak.resize(S)
 	extinct.resize(S)
+	ext_day.resize(S)
+	ext_day.fill(-1.0)
+	ext_last.resize(S)
 	tally.setup(S, C.size())
 
 
@@ -267,6 +281,9 @@ func generate() -> void:
 	g_aq.resize(GW * GH)
 	g_fr.resize(GW * GH)
 	populate()
+	if cfg.boundary_mode == "open":
+		boundary = NatureBoundary.new(self, rng_bnd)
+		boundary.setup()
 
 
 func populate() -> void:
@@ -303,7 +320,7 @@ func populate() -> void:
 				else:
 					age = r.randf_range(p_mature[si], p_life[si] * 0.75)
 				var sex = k % 2 if gsize > 1 else r.randi() % 2
-				var id = _spawn(si, p.x, p.y, sex, age, 0, 0, 1, gid, Vector3(1.0 + r.randfn(0, 0.03), 1.0 + r.randfn(0, 0.03), 1.0 + r.randfn(0, 0.03)))
+				var id = _spawn(si, p.x, p.y, sex, age, 0, 0, 0, gid, Vector3(1.0 + r.randfn(0, 0.03), 1.0 + r.randfn(0, 0.03), 1.0 + r.randfn(0, 0.03)))
 				r_founder[id] = 1
 				var s = slot_of[id]
 				a_energy[s] = r.randf_range(0.65, 0.95)
@@ -371,6 +388,7 @@ func _spawn(si: int, x: float, y: float, sex: int, age: float, mother: int, fath
 		a_face.append(0)
 		a_goal.append(0)
 		a_rush.append(0)
+		a_exit.append(0)
 		g_next.append(-1)
 	var id = next_id
 	next_id += 1
@@ -407,6 +425,8 @@ func _spawn(si: int, x: float, y: float, sex: int, age: float, mother: int, fath
 	a_goal[s] = 0
 	a_cf[s] = pow(genes.x, 0.75)
 	a_last[s] = tick
+	a_exit[s] = 0
+	a_rush[s] = 0
 	var ti = _tile(x, y)
 	a_region[s] = land.region[ti]
 	slot_of[id] = s
@@ -421,6 +441,11 @@ func _spawn(si: int, x: float, y: float, sex: int, age: float, mother: int, fath
 	r_killer.append(0)
 	r_founder.append(0)
 	r_region.append(land.region[ti])
+	r_exit.append(-1.0)
+	r_dx.append(0.0)
+	r_dy.append(0.0)
+	r_dage.append(0.0)
+	r_peak.append(_mass(si, age, genes.x))
 	r_genes.append(genes.x)
 	r_genes.append(genes.y)
 	r_genes.append(genes.z)
@@ -503,6 +528,11 @@ func _step_animals_profiled() -> void:
 		if a_alive[s] == 1:
 			_tick(s)
 		prof["act"] += Time.get_ticks_usec() - t2
+
+
+## Body mass on the existing growth curve (young are 0.3 of adult size).
+func _mass(si: int, age: float, gsize: float) -> float:
+	return p_mass[si] * gsize * (0.3 if age < p_mature[si] else 1.0)
 
 
 func _rebuild_grid() -> void:
@@ -1292,6 +1322,20 @@ func _elect_leader(gid: int, s: int) -> void:
 
 
 func _go(s: int, tx: float, ty: float, st: int) -> void:
+	a_exit[s] = 0
+	if boundary != null and (st == ST.TRAVEL or st == ST.SWIM):
+		# open world: a purposeful route that leads past the map edge is a way out
+		var e = -1
+		if ty < -1.0:
+			e = 0
+		elif tx > land.W + 1.0:
+			e = 1
+		elif ty > land.H + 1.0:
+			e = 2
+		elif tx < -1.0:
+			e = 3
+		if e >= 0 and boundary.eligible[a_sp[s] * 4 + e] == 1:
+			a_exit[s] = e + 1
 	a_tx[s] = clampf(tx, 0.5, land.W - 0.5)
 	a_ty[s] = clampf(ty, 0.5, land.H - 0.5)
 	a_state[s] = st
@@ -1363,6 +1407,9 @@ func _move(s: int, speed: float) -> bool:
 	var d = sqrt(dx * dx + dy * dy)
 	if d < 0.05:
 		var st = a_state[s]
+		if a_exit[s] > 0 and (st == ST.TRAVEL or st == ST.SWIM) and _at_edge(x, y, a_exit[s] - 1):
+			_depart(s, a_exit[s] - 1)
+			return false
 		if st == ST.WANDER or st == ST.TRAVEL or st == ST.FOLLOW or st == ST.FLEE or st == ST.SOAR:
 			a_state[s] = ST.IDLE
 			a_think[s] = mini(a_think[s], 2)
@@ -1748,8 +1795,9 @@ func _die(s: int, cause: int, killer: int) -> void:
 		return
 	var id = a_id[s]
 	var si = a_sp[s]
-	final_state[id] = {"x": a_x[s], "y": a_y[s], "energy": a_energy[s], "hydr": a_hydr[s], "health": maxf(0.0, a_health[s]),
-		"age": a_age[s], "state": a_state[s], "group": a_group[s], "preg": a_preg[s]}
+	r_dx[id] = a_x[s]
+	r_dy[id] = a_y[s]
+	r_dage[id] = a_age[s]
 	a_alive[s] = 0
 	slot_of.erase(id)
 	dead_slots.append(s)
@@ -1791,11 +1839,132 @@ func _die(s: int, cause: int, killer: int) -> void:
 	var ids = [id] if killer == 0 else [id, killer]
 	_commit("death", txt, ids, _notable_death(si), {"cause": cause, "sp": si})
 	if pop[si] == 0 and extinct[si] == 0:
-		extinct[si] = 1
-		_commit("extinct", "The last %s died. The species is gone from this world." % sdata[si]["name"].to_lower(), [id], true)
+		_vanished(si, id, "died (%s)" % CAUSE_WORD[cause])
 	if g_leader.get(a_group[s], 0) == id:
 		g_leader.erase(a_group[s])
 		# the group re-elects lazily when a member next decides
+
+
+## The species has no living members on the map. Closed worlds: extinction is final.
+## Open worlds: absence from the map; it may return only through actual immigration.
+func _vanished(si: int, last_id: int, how: String) -> void:
+	extinct[si] = 1
+	ext_day[si] = day_f()
+	ext_last[si] = last_id
+	var nm = sdata[si]["name"]
+	if cfg.boundary_mode == "closed":
+		_commit("extinct", "%s extinct in this world: the last one, %s, %s in %s" % [nm, name_of(last_id), how, land.region_name(_tile(r_dx[last_id], r_dy[last_id]))],
+			[last_id], true, {"sp": si})
+	else:
+		var outside = boundary.count(si) if boundary != null else -1
+		_commit("disappear", "No %s remain on the map: the last one, %s, %s%s" % [nm.to_lower(), name_of(last_id), how,
+			("; about %d live beyond the edges (estimate)" % outside) if outside > 0 else ("; none known beyond the edges" if outside == 0 else "")], [last_id], true, {"sp": si})
+
+
+func _day_text(d: float) -> String:
+	var di = int(floor(d))
+	return "Y%d D%02d" % [di / cfg.days_per_year + 1, di % cfg.days_per_year + 1]
+
+
+func _at_edge(x: float, y: float, e: int) -> bool:
+	match e:
+		0: return y < 1.5
+		1: return x > land.W - 1.5
+		2: return y > land.H - 1.5
+	return x < 1.5
+
+
+## Open worlds: an animal (with any nursing young) walks off the map. It is not dead:
+## its record is closed as EMIGRATED with its pedigree intact, it leaves the live
+## counts, and it joins the edge reservoir's aggregate count. Its fate outside is unknown.
+func _depart(s: int, e: int) -> void:
+	var movers = [s]
+	for o in _near(a_x[s], a_y[s], 3.0):
+		if o != s and _nursing(o) and a_mother[o] == a_id[s]:
+			movers.append(o)
+	var lead = a_id[s]
+	var gid = a_group[s]
+	for m in movers:
+		_remove_emigrant(m, e)
+	var nm = name_of(lead)
+	var extra = "" if movers.size() == 1 else " with %d young" % (movers.size() - 1)
+	_commit("departure", "%s%s left the map across the %s edge" % [nm, extra, NatureBoundary.EDGE_NAME[e]], [lead], _notable_death(r_sp[lead]),
+		{"sp": r_sp[lead], "n": movers.size()})
+	# the rest of a group led out heads for the same way out
+	if gid > 0:
+		for o in _near(r_dx[lead], r_dy[lead], 12.0):
+			if a_group[o] == gid and a_state[o] != ST.FLEE and not _nursing(o):
+				var ox = r_dx[lead] + (r_dx[lead] - a_x[o]) * 0.0
+				var oy = r_dy[lead]
+				var v = [Vector2(0, -3), Vector2(3, 0), Vector2(0, 3), Vector2(-3, 0)][e]
+				_go(o, ox + v.x, oy + v.y, ST.TRAVEL)
+
+
+func _remove_emigrant(s: int, e: int) -> void:
+	if a_alive[s] == 0:
+		return
+	var id = a_id[s]
+	var si = a_sp[s]
+	r_dx[id] = a_x[s]
+	r_dy[id] = a_y[s]
+	r_dage[id] = a_age[s]
+	r_exit[id] = day_f()
+	a_alive[s] = 0
+	slot_of.erase(id)
+	dead_slots.append(s)
+	pop[si] -= 1
+	tally.departures[si] += 1
+	if boundary != null:
+		boundary.receive(si, e, a_sex[s])
+	if g_leader.get(a_group[s], 0) == id:
+		g_leader.erase(a_group[s])
+	if pop[si] == 0 and extinct[si] == 0:
+		_vanished(si, id, "left across the %s edge" % NatureBoundary.EDGE_NAME[e])
+
+
+## Open worlds: admit up to n immigrants of species si near (x, y) from reservoir i.
+## Each member needs a valid tile; the source is debited only per admitted animal.
+## Immigrants have unknown parents and known generation 0 (no invented ancestry).
+func admit_immigrants(si: int, x: float, y: float, n: int, i: int, r: RandomNumberGenerator) -> Array:
+	var gid = next_group if p_social[si] in [1, 2, 3] and n > 1 else 0
+	if gid > 0:
+		next_group += 1
+	var ids = []
+	for k in n:
+		var p = Vector2(-1, -1)
+		for t in 12:
+			var q = Vector2(x + r.randf_range(-1.5, 1.5), y + r.randf_range(-1.5, 1.5))
+			if _valid_home(si, int(q.x), int(q.y)):
+				p = q
+				break
+		if p.x < 0:
+			continue
+		var sex = boundary.debit(i)
+		var age = r.randf_range(p_mature[si], p_life[si] * 0.5)
+		var g = Vector3(1.0 + r.randfn(0, 0.03), 1.0 + r.randfn(0, 0.03), 1.0 + r.randfn(0, 0.03))
+		var id = _spawn(si, p.x, p.y, sex, age, 0, 0, 0, gid, g)
+		r_founder[id] = 2
+		var s = slot_of[id]
+		a_energy[s] = r.randf_range(0.6, 0.9)
+		a_hydr[s] = r.randf_range(0.6, 0.9)
+		if gid > 0 and ids.is_empty():
+			g_leader[gid] = id
+		ids.append(id)
+		pop[si] += 1
+		tally.arrivals[si] += 1
+	if ids.is_empty():
+		return ids
+	var nm = sdata[si]["name"].to_lower()
+	var plural = "" if nm.ends_with("s") or nm.ends_with("fish") else "s"
+	var e = NatureBoundary.EDGE_NAME[i % 4]
+	if extinct[si] == 1:
+		extinct[si] = 0
+		_commit("recolonize", "%s returned: %d arrived across the %s edge into %s (absent since %s)" % [sdata[si]["name"], ids.size(), e,
+			land.region_name(_tile(x, y)), _day_text(ext_day[si])], ids, true, {"sp": si})
+	else:
+		_commit("arrival", "%d %s%s arrived across the %s edge into %s" % [ids.size(), nm, plural, e, land.region_name(_tile(x, y))], ids,
+			ids.size() >= 4 or pop[si] <= ids.size() * 2, {"sp": si})
+	return ids
 
 
 func _notable_death(si: int) -> bool:
@@ -1816,10 +1985,14 @@ func _daily() -> void:
 		var L = p_life[si]
 		var b = 6.0 / L
 		var h = b * 0.693 / (exp(6.0) - 1.0) * exp(b * a_age[s])
-		if rng_life.randf() < h:
+		# hazard per day -> probability over one day (dt = 1 day)
+		if rng_life.randf() < 1.0 - exp(-h):
 			# the same hazard takes the young too (rarely); that is illness, not old age
 			_die(s, C.OLD_AGE if a_age[s] >= L * 0.5 else C.DISEASE, 0)
 			continue
+		var mass = _mass(si, a_age[s], a_gsize[s])
+		if mass > r_peak[a_id[s]]:
+			r_peak[a_id[s]] = mass
 		if a_preg[s] >= 0.0:
 			a_preg[s] -= 1.0
 			if a_preg[s] <= 0.0:
@@ -1847,7 +2020,14 @@ func _daily() -> void:
 			if a_alive[s] == 1 and a_carc[s] >= 0:
 				a_carc[s] = remap.get(a_carc[s], -1)
 	var day_i = int(d)
-	_immigration()
+	match cfg.boundary_mode:
+		"legacy_baseline":
+			_immigration()
+		"open":
+			if boundary != null:
+				if day_i % (cfg.days_per_year / 4) == 0 and day_i > 0:
+					boundary.season_update()
+				boundary.daily()
 	if day_i % 5 == 0:
 		_count_pop()
 		_sample_pop()
@@ -1890,7 +2070,7 @@ func _immigration() -> void:
 		for k in gsize:
 			var age = r.randf_range(p_mature[si], p_life[si] * 0.5)
 			var g = Vector3(1.0 + r.randfn(0, 0.03), 1.0 + r.randfn(0, 0.03), 1.0 + r.randfn(0, 0.03))
-			var id = _spawn(si, spot.x + r.randf_range(-1.0, 1.0), spot.y + r.randf_range(-1.0, 1.0), k % 2, age, 0, 0, 1, gid, g)
+			var id = _spawn(si, spot.x + r.randf_range(-1.0, 1.0), spot.y + r.randf_range(-1.0, 1.0), k % 2, age, 0, 0, 0, gid, g)
 			r_founder[id] = 2
 			if gid > 0 and k == 0:
 				g_leader[gid] = id
@@ -1899,6 +2079,7 @@ func _immigration() -> void:
 			tally.arrivals[si] += 1
 		if extinct[si] == 1:
 			extinct[si] = 0
+			_commit("recolonize", "%s returned to the map: immigrants from beyond the edge (absent since %s)" % [sdata[si]["name"], _day_text(ext_day[si])], ids, true, {"sp": si})
 		var nm = sdata[si]["name"].to_lower()
 		_commit("arrival", "%d %s%s arrived from beyond the map edge into %s" % [gsize, nm, "" if nm.ends_with("s") or nm.ends_with("fish") else "s", land.region_name(_tile(spot.x, spot.y))], ids, true, {"sp": si})
 
@@ -2051,6 +2232,13 @@ func trait_of_slot(s: int, k: int) -> float:
 ## Recorded (birth) value of trait k for any id.
 func trait_of_record(id: int, k: int) -> float:
 	return r_genes[id * 3 + k]
+
+
+## Break the simulation <-> boundary reference cycle so both can be freed.
+func dispose() -> void:
+	if boundary != null:
+		boundary.sim = null
+		boundary = null
 
 
 func drain_events() -> Array:
