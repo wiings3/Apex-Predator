@@ -107,6 +107,7 @@ var a_sprint := PackedFloat32Array()    # sprint multiplier: speed x (1 - 0.25 d
 var a_mat := PackedFloat32Array()       # this animal's maturity age, days (longevity locus)
 var a_col := PackedByteArray()          # inherited coloration shown (0 normal, 1 albino, 2 melanistic)
 var a_hx := PackedFloat32Array()       # home (territory centre)
+var a_sdir := PackedFloat32Array()     # heading of a long search (correlated walk)
 var a_hy := PackedFloat32Array()
 var a_wx := PackedFloat32Array()       # remembered water
 var a_wy := PackedFloat32Array()
@@ -346,7 +347,10 @@ func populate() -> void:
 					age = r.randf_range(0.05, 0.9) * p_mature[si]
 				else:
 					age = r.randf_range(p_mature[si], p_life[si] * 0.75)
-				var sex = k % 2 if gsize > 1 else r.randi() % 2
+				# solitary founders alternate sex across the species (a coin flip per animal
+				# could found a species of one sex); the draw is kept so the stream is unchanged
+				var coin = r.randi() % 2
+				var sex = k % 2 if gsize > 1 else (placed + made) % 2
 				var id = _spawn(si, p.x, p.y, sex, age, 0, 0, 0, gid, _founder_al(), _founder_cos())
 				r_founder[id] = 1
 				var s = slot_of[id]
@@ -431,7 +435,7 @@ func _spawn(si: int, x: float, y: float, sex: int, age: float, mother: int, fath
 		n += 1
 		for arr in [a_id, a_sp, a_state, a_tgt, a_group, a_mother, a_think, a_timer, a_mate, a_region, a_carc, a_last]:
 			arr.append(0)
-		for arr in [a_x, a_y, a_tx, a_ty, a_age, a_energy, a_hydr, a_health, a_preg, a_lastb, a_gsize, a_gspeed, a_gdry, a_hx, a_hy, a_wx, a_wy, a_cf, a_sprint, a_mat]:
+		for arr in [a_x, a_y, a_tx, a_ty, a_age, a_energy, a_hydr, a_health, a_preg, a_lastb, a_gsize, a_gspeed, a_gdry, a_hx, a_hy, a_wx, a_wy, a_cf, a_sprint, a_mat, a_sdir]:
 			arr.append(0.0)
 		a_ph.resize(a_ph.size() + NatureGenetics.L)
 		a_col.append(0)
@@ -470,6 +474,7 @@ func _spawn(si: int, x: float, y: float, sex: int, age: float, mother: int, fath
 	a_col[s] = NatureGenetics.color_of(cos)
 	a_hx[s] = x
 	a_hy[s] = y
+	a_sdir[s] = float((id * 2654435761) % 6283) * 0.001
 	a_wx[s] = -1.0
 	a_wy[s] = -1.0
 	a_face[s] = 0
@@ -739,6 +744,8 @@ func _think_inner(s: int) -> void:
 		return
 	# breeding
 	if a_sex[s] == 0 and a_preg[s] < 0.0 and not _is_juvenile(s) and _try_mate(s):
+		return
+	if a_sex[s] == 1 and not _is_juvenile(s) and _male_seek(s):
 		return
 	# social cohesion / home range / rest
 	_idle(s, ti)
@@ -1207,8 +1214,9 @@ func _reachable_prey(s: int, o: int) -> bool:
 	if p_hab[a_sp[o]] == HB.WATER:
 		return false
 	if p_hab[si] == HB.LAND:
-		# land hunters never chase into rivers or lakes: prey in water is out of reach
-		return land.water[oi] == 0
+		# land hunters follow prey into the shallows by the shore (Tyler, 2026-12-01),
+		# never into deep water or out across a lake: there the prey is out of reach
+		return land.water[oi] == 0 or (land.water[oi] == 1 and _near_dry(oi % land.W, oi / land.W))
 	if p_hab[a_sp[o]] == HB.AIR and land.water[oi] > 0:
 		return false
 	return _can_stand(si, oi % land.W, oi / land.W)
@@ -1344,6 +1352,56 @@ func _try_mate(s: int) -> bool:
 	_conceive(s, a_id[best])
 	_commit("mate", "%s mated with %s" % [name_of(a_id[s]), name_of(a_id[best])], [a_id[s], a_id[best]], false)
 	return false
+
+
+## An adult male in condition roams toward an unrelated receptive female he can sense
+## (scent marks, calls: up to twice the female's own detection range) when none is
+## already within her range of him. He only goes to her; mating is still her decision
+## (_try_mate). Nothing places or creates mates.
+func _male_seek(s: int) -> bool:
+	var si = a_sp[s]
+	if a_energy[s] < 0.6 or a_health[s] < 0.6 or not _season_ok(si):
+		return false
+	var moving = ST.SWIM if p_hab[si] == HB.WATER else ST.TRAVEL
+	if a_goal[s] == 4 and a_state[s] == moving and Vector2(a_tx[s] - a_x[s], a_ty[s] - a_y[s]).length() > 0.6:
+		return true
+	if rng_life.randf() > 0.3:
+		return false
+	var rf = mate_range(si)
+	var rm = clampf(rf * 2.0, 20.0, 60.0)
+	var best = -1
+	var bd = INF
+	var d_now = day_f()
+	for o in _near(a_x[s], a_y[s], rm):
+		if a_sp[o] != si or a_sex[o] != 0 or _is_juvenile(o) or a_preg[o] >= 0.0 or d_now - a_lastb[o] < p_inter[si] \
+				or a_health[o] < 0.4 or _close_kin(a_id[s], a_id[o]):
+			continue
+		var d = Vector2(a_x[o] - a_x[s], a_y[o] - a_y[s]).length_squared()
+		if d <= rf * rf:
+			return false                        # she can find him from where she is
+		if d < bd and _can_stand(si, int(a_x[o]), int(a_y[o])):
+			bd = d
+			best = o
+	if best < 0:
+		if p_hab[si] == HB.LAND and p_kind[si] == K.CARNIVORE:
+			# no female in reach: range widely on a steady heading (a correlated walk)
+			var ang = a_sdir[s] + rng_life.randf_range(-0.6, 0.6)
+			var leg = maxf(10.0, p_sense[si] * 2.5)
+			for k in 3:
+				var tx = clampf(a_x[s] + cos(ang) * leg, 2.0, land.W - 2.0)
+				var ty = clampf(a_y[s] + sin(ang) * leg, 2.0, land.H - 2.0)
+				if _can_stand(si, int(tx), int(ty)) and land.water[int(ty) * land.W + int(tx)] == 0:
+					a_sdir[s] = ang
+					_go(s, tx, ty, moving)
+					a_goal[s] = 4
+					return true
+				ang += PI * 0.5
+			a_sdir[s] = ang
+		return false
+	_go(s, a_x[best], a_y[best], moving)
+	a_goal[s] = 4
+	tally.mate_approach[si] += 1
+	return true
 
 
 ## How far a receptive female can detect a potential mate (tiles).
@@ -1631,8 +1689,9 @@ func _passable(s: int, si: int, x: float, y: float, nx: float, ny: float, vx: fl
 			return true
 	var st = a_state[s]
 	if st == ST.HUNT or st == ST.STALK:
-		# a land hunter stays on dry ground while hunting
-		return w == 0 or w < land.water[_tile(x, y)]   # only out of the water, never in
+		# a hunting land animal may run through shallows by the shore, never into deep
+		# water or out across a lake
+		return w == 0 or (w == 1 and _near_dry(ix, iy)) or w < land.water[_tile(x, y)]
 	if w == 0:
 		return true
 	var ci = _tile(x, y)
@@ -1810,7 +1869,7 @@ func _stalk(s: int) -> void:
 		_rest(s)
 		a_think[s] = p_think[si] * 2
 		return
-	if not _reachable_prey(s, ts) or (p_hab[si] == HB.LAND and land.water[_tile(a_x[s], a_y[s])] > 0):
+	if not _reachable_prey(s, ts) or (p_hab[si] == HB.LAND and land.water[_tile(a_x[s], a_y[s])] > 1):
 		tally.add_abandon(si, NatureTally.AB_UNREACHABLE)
 		a_state[s] = ST.IDLE
 		a_think[s] = mini(a_think[s], 2)
@@ -1859,7 +1918,7 @@ func _chase(s: int) -> void:
 	var speed = p_sprint[si] * 0.9
 	if a_rush[s] == 1:
 		speed = maxf(p_sprint[si] * 1.2, p_sprint[a_sp[ts]] * a_sprint[ts] * 1.35)
-	if not _reachable_prey(s, ts) or (p_hab[si] == HB.LAND and land.water[_tile(a_x[s], a_y[s])] > 0):
+	if not _reachable_prey(s, ts) or (p_hab[si] == HB.LAND and land.water[_tile(a_x[s], a_y[s])] > 1):
 		# the prey reached water (or other ground the hunter can't follow): give up,
 		# whatever the odds were at the start of the rush
 		tally.add_abandon(si, NatureTally.AB_UNREACHABLE)

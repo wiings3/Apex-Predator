@@ -92,7 +92,7 @@ func _run() -> void:
 				var wt = land.water[sim._tile(sim.a_x[s2], sim.a_y[s2])]
 				var st = sim.a_state[s2]
 				samples += 1
-				if hab == NatureSim.HB.LAND and wt > 0 and (st == NatureSim.ST.HUNT or st == NatureSim.ST.STALK):
+				if hab == NatureSim.HB.LAND and wt == 2 and (st == NatureSim.ST.HUNT or st == NatureSim.ST.STALK):
 					wet_hunt += 1
 				if (hab == NatureSim.HB.LAND or hab == NatureSim.HB.AIR) and wt == 2 and (st == NatureSim.ST.REST or st == NatureSim.ST.DRINK or st == NatureSim.ST.GRAZE):
 					deep_rest += 1
@@ -106,7 +106,7 @@ func _run() -> void:
 			deaths[NatureSim.CAUSE_WORD[e["cause"]]] = int(deaths.get(NatureSim.CAUSE_WORD[e["cause"]], 0)) + 1
 		elif e["kind"] == "birth":
 			births += 1
-	check("land hunters never hunt in water", wet_hunt == 0, "%d of %d samples" % [wet_hunt, samples])
+	check("land hunters never hunt in deep water", wet_hunt == 0, "%d of %d samples" % [wet_hunt, samples])
 	check("no land animal or bird rests, drinks or grazes in deep water", deep_rest == 0, "%d of %d samples" % [deep_rest, samples])
 	# wading: a land animal steps into shallows by the shore, never further out into a lake
 	var lion_s = -1

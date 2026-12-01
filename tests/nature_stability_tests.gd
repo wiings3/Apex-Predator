@@ -422,12 +422,17 @@ func t_water_dependence() -> void:
 func t_legal_pursuit() -> void:
 	var sim = mk("42", "closed", "v1", 0.0)
 	var L = sim.land
-	var w = find_tile(sim, func(i): return L.water[i] == 1 and L.near_d[i] == 0)
+	# Tyler, 2026-12-01: land hunters may follow prey into shallows; deep water stays a refuge
+	var sh = find_tile(sim, func(i): return L.water[i] == 1 and L.near_d[i] == 0)
+	var w = find_tile(sim, func(i): return L.water[i] == 2)
 	var land_t = find_tile(sim, func(i): return L.water[i] == 0 and L.near_d[i] >= 2 and L.near_d[i] <= 4, w)
 	var g = put(sim, "gazelle", w.x + 0.5, w.y + 0.5)
 	var l = put(sim, "lion", land_t.x + 0.5, land_t.y + 0.5, 1, -1.0, with_locus(G.AGGR, 1.5))
 	var li = sim.a_sp[l]
-	check("N08", "prey standing in water is not a legal target for a land hunter (even at aggression 1.5)", not sim._reachable_prey(l, g))
+	check("N08", "prey in deep water is not a legal target for a land hunter (even at aggression 1.5)", not sim._reachable_prey(l, g))
+	var g2 = put(sim, "gazelle", sh.x + 0.5, sh.y + 0.5)
+	check("N08", "prey in shallow water is a legal target for a land hunter", sim._reachable_prey(l, g2))
+	sim._die(g2, NatureSim.C.OLD_AGE, 0)
 	# a chase in progress is abandoned when the prey enters water
 	sim.a_state[l] = ST.HUNT
 	sim.a_tgt[l] = sim.a_id[g]
@@ -435,7 +440,7 @@ func t_legal_pursuit() -> void:
 	sim.a_rush[l] = 1
 	var ab0 = sim.tally.abandon[li * NatureTally.AB_N + NatureTally.AB_UNREACHABLE]
 	sim._chase(l)
-	check("N08", "a land hunter abandons a target that entered water", sim.a_state[l] != ST.HUNT and sim.tally.abandon[li * NatureTally.AB_N + NatureTally.AB_UNREACHABLE] == ab0 + 1,
+	check("N08", "a land hunter abandons a target that entered deep water", sim.a_state[l] != ST.HUNT and sim.tally.abandon[li * NatureTally.AB_N + NatureTally.AB_UNREACHABLE] == ab0 + 1,
 		"state %s" % NatureSim.ST_WORD[sim.a_state[l]])
 	# no land or water species treats a flying bird as a reachable target
 	var bad = []

@@ -297,6 +297,38 @@ structural defect with telemetry, change one family of mechanics, re-measure.
   (60 days, land animal-days 3+ tiles from dry ground): seed 6, 51 → 24; seed 16,
   308 → 20. The remainder are short river crossings. Wading birds, fish, crocodiles,
   hippos and turtles are unchanged. The 10-year research runs above predate this change.
+* **Predator die-off: shallow-water refuge and mate finding** (2026-12-01, Tyler's
+  request "why do predators die off with prey all over the map?").
+  - Ruled out by measurement: hunt success (25–45% of hunts kill), prey in sight (hungry
+    lions had eligible prey within sight in ~85% of samples), carcass preference, hunt
+    threshold and a wider prey-cue search (3-year and 10-year paired runs, no consistent gain).
+  - Controlled arena (`tests/nature_hunt_arena.gd`: one predator group on savanna with
+    prey, no other animals, 40 days, seed 42). Under the old rule (land hunters may not
+    enter any water) 3 of 4 groups starved: cheetah + 8 gazelle (1 kill / 11 rushes,
+    dead by day 30), 4 lions + 20 ostrich (3 starved), 6 wild dogs + 30 gazelle (5
+    starved); leopard + 10 gazelle fell to 20% energy. "Unreachable" (prey stepped into
+    shallows) was the main abandonment reason. With hunters allowed into shallows by
+    the shore all four groups stayed healthy (4, 4, 11 and 26 kills).
+  - Change 1 (approved by Tyler, 2026-12-01; changes spec rule 110 / N08): land hunters
+    may follow prey into shallow water within 2 tiles of dry ground; deep water and the
+    middle of lakes remain a refuge. N08 now checks deep water is unreachable and
+    shallows by the shore are reachable.
+  - Change 2: founders of solitary species alternate sex (a coin flip per founder had
+    produced, e.g., 6 female cheetahs and no male at half density).
+  - Change 3: adult males in condition approach an unrelated receptive female they can
+    sense (up to 2x her detection range, max 60 tiles) when none is in her range; male
+    land carnivores with no female in reach range on a steady heading. Only females decide
+    to mate. Evidence: with shallows fixed, lions, cheetahs and hyenas recorded hundreds of
+    "no partner" evaluations per year with almost no conceptions; in seed 82731 females
+    often had no adult male within 30 tiles but an unrelated one within 90.
+  - Result, 10 years, closed, 4 seeds (42 / 82731 / 137 / 7), lions at year 10: before
+    4 / 3 / 3 / 5, after 16 / 0 / 18 / 2. Hyenas before 15 / 0 / 3 / 13, after
+    0 / 2 / 0 / 5. Leopards, cheetahs and wild dogs still die out in all four.
+  - Open: predators now hunt effectively and, at the current founder numbers, overshoot:
+    gazelle fell to 14 (82731) and 18 (seed 7) by year 2–3 and predators then starved.
+    A test with predator founders halved (not adopted; it is a starting-number change
+    for Tyler to decide) kept zebra and gazelle stable and lions at 16 / 2 / 2 / 0 and
+    hyenas 62 / 36 / 2 / 2 at year 10. Raw runs were outside the repository.
 
 No population floors, rescue rules or targeted spawns were added. Closed worlds never
 receive animals; open worlds receive only debited reservoir animals.
