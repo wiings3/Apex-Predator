@@ -91,6 +91,9 @@ var blk_60 := PackedFloat32Array()    # 60-day mean rain ratio per block
 var year_anom: float = 1.0
 var next_anom: float = 1.0
 var rain_today: float = 1.0           # global factor today (season x anomaly)
+## DEVELOPER TEST FIXTURE ONLY (research interventions, spec 8.1): per weather block
+## precipitation multiplier. Empty = no intervention. Never set by the game.
+var rain_mod := PackedFloat32Array()
 var fires: Dictionary = {}            # burning tile -> ticks left
 var fire_queue := PackedInt32Array()
 var region_drought := PackedByteArray()
@@ -888,11 +891,34 @@ func _daily_climate() -> void:
 			var b = by * BW + bx
 			var n = noise_weather.get_noise_3d(bx * 1.0, by * 1.0, day * 0.35)
 			weather[b] = maxf(0.0, 1.0 + sd * 2.2 * n)
+			if not rain_mod.is_empty():
+				weather[b] *= rain_mod[b]
 			var today = rain_today * weather[b]
 			blk_fast[b] += (today - blk_fast[b]) / cfg.quickflow_days
 			blk_slow[b] += (today - blk_slow[b]) / cfg.baseflow_days
 			blk_60[b] += (today - blk_60[b]) / 60.0
 	_check_droughts()
+
+
+## DEVELOPER TEST FIXTURE: scale precipitation in the weather blocks whose centre lies
+## in one of `regs` (Array of region ids) or everywhere ("all"). 1.0 restores normal
+## weather for those blocks. Only research interventions call this.
+func set_rain_mod(regs, v: float) -> void:
+	if rain_mod.is_empty():
+		rain_mod.resize(BW * BH)
+		rain_mod.fill(1.0)
+	for by in BH:
+		for bx in BW:
+			var cx = mini(W - 1, bx * WB + WB / 2)
+			var cy = mini(H - 1, by * WB + WB / 2)
+			if regs is String or int(region[cy * W + cx]) in regs:
+				rain_mod[by * BW + bx] = v
+	var all_one = true
+	for m in rain_mod:
+		if m != 1.0:
+			all_one = false
+	if all_one:
+		rain_mod = PackedFloat32Array()
 
 
 func _check_droughts() -> void:

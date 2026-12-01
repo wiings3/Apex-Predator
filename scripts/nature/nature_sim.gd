@@ -159,6 +159,7 @@ var pop_samples: Array = []                 # [{day, counts: PackedInt32Array}]
 var cap_reached: bool = false
 var extinct := PackedByteArray()
 var stat: Dictionary = {}                  # dev counters: "<species>:<what>" -> n
+var tally := NatureTally.new()             # research counters (write-only from the simulation)
 
 # ---- spatial grid (rebuilt every tick)
 var GW: int = 0
@@ -252,6 +253,7 @@ func _load_species() -> void:
 	pop.resize(S)
 	pop_peak.resize(S)
 	extinct.resize(S)
+	tally.setup(S, C.size())
 
 
 # =====================================================================================
@@ -541,6 +543,14 @@ func _vulnerable(s: int) -> bool:
 
 
 func _think(s: int) -> void:
+	var was = a_state[s]
+	var tg = a_tgt[s]
+	_think_inner(s)
+	if (was == ST.HUNT or was == ST.STALK) and a_alive[s] == 1 and a_state[s] != ST.HUNT and a_state[s] != ST.STALK and a_state[s] != ST.EAT and slot_of.has(tg):
+		tally.add_abandon(a_sp[s], NatureTally.AB_DISTRACTED)
+
+
+func _think_inner(s: int) -> void:
 	var si = a_sp[s]
 	var x = a_x[s]
 	var y = a_y[s]
@@ -1021,6 +1031,7 @@ func _hunt(s: int) -> bool:
 		return false
 	a_tgt[s] = a_id[best]
 	_stat(si, "hunt")
+	tally.hunt_start[si] += 1
 	if p_ambush[si] == 1:
 		a_state[s] = ST.HUNT
 		a_timer[s] = 30
@@ -1140,9 +1151,11 @@ func _try_mate(s: int) -> void:
 				bd = d
 				best = o
 	if best < 0:
+		tally.mate_no_partner[si] += 1
 		return
 	a_preg[s] = p_gest[si]
 	a_mate[s] = a_id[best]
+	tally.conceptions[si] += 1
 	_commit("mate", "%s mated with %s" % [name_of(a_id[s]), name_of(a_id[best])], [a_id[s], a_id[best]], false)
 
 
@@ -1459,12 +1472,16 @@ func _eat_plants(s: int, dt: float) -> void:
 		if p_intake[si] <= 0.0:
 			var c = clampi(int(a_y[s]) / CELL, 0, GH - 1) * GW + clampi(int(a_x[s]) / CELL, 0, GW - 1)
 			var share = clampf(5.0 / maxf(1.0, g_fr[c]), 0.0, 1.0)     # insects are shared
+			var e0 = a_energy[s]
 			a_energy[s] = minf(1.0, a_energy[s] + share * p_cost[si] * 3.0 / tpd * dt * clampf(land.moist[i] * 1.6 + (0.5 if land.near_d[i] <= 1 else 0.0), 0.0, 1.0))
+			tally.add_diet(si, NatureTally.DIET_INSECT, a_energy[s] - e0)
 			if a_energy[s] > 0.97:
 				a_think[s] = 0
 			return
 	if k == K.FILTER:
+		var e1 = a_energy[s]
 		a_energy[s] = minf(1.0, a_energy[s] + (p_cost[si] * 3.0 / tpd * dt if got > 0.0 else 0.0))
+		tally.add_diet(si, NatureTally.DIET_FILTER, a_energy[s] - e1)
 		if got <= 0.0 or a_energy[s] > 0.97:
 			a_think[s] = 0
 		return
@@ -1474,7 +1491,9 @@ func _eat_plants(s: int, dt: float) -> void:
 			# fruit, roots and insects are shared with everything else foraging here
 			var c = clampi(int(a_y[s]) / CELL, 0, GH - 1) * GW + clampi(int(a_x[s]) / CELL, 0, GW - 1)
 			f *= clampf(4.0 / maxf(1.0, g_fr[c]), 0.0, 1.0) * (0.35 if p_mass[si] < 15.0 else 0.75)
+		var e2 = a_energy[s]
 		a_energy[s] = minf(1.0, a_energy[s] + f * p_cost[si])
+		tally.add_diet(si, NatureTally.DIET_PLANT, a_energy[s] - e2)
 		# green forage carries water
 		a_hydr[s] = minf(1.0, a_hydr[s] + f * p_thirst[si] * 0.5 * land.moist[i])
 	if got < want * 0.2 or a_energy[s] > 0.97:
@@ -1490,7 +1509,9 @@ func _feed_in_water(s: int, dt: float) -> void:
 		return
 	if p_hab[si] != HB.WATER:
 		# turtles graze water plants: no competition with the fish
+		var e0 = a_energy[s]
 		a_energy[s] = minf(1.0, a_energy[s] + p_cost[si] * 1.8 / tpd * dt)
+		tally.add_diet(si, NatureTally.DIET_AQUATIC, a_energy[s] - e0)
 		return
 	# aquatic food per tile is shared: crowding in the local water lowers each share
 	var cx = clampi(int(a_x[s]) / CELL, 0, GW - 1)
@@ -1503,7 +1524,9 @@ func _feed_in_water(s: int, dt: float) -> void:
 			wet += land.wet_in_cell(xx, yy, CELL)
 	var share = clampf(float(wet) * AQ_PER_TILE / maxf(1.0, crowd), 0.0, 1.0)
 	var rate = (1.0 if keys[si] != "catfish" else 0.8) * share
+	var e1 = a_energy[s]
 	a_energy[s] = minf(1.0, a_energy[s] + p_cost[si] * 1.8 / tpd * rate * dt)
+	tally.add_diet(si, NatureTally.DIET_AQUATIC, a_energy[s] - e1)
 
 
 func _eat_carcass(s: int, dt: float) -> void:
@@ -1522,7 +1545,11 @@ func _eat_carcass(s: int, dt: float) -> void:
 	var bite = maxf(0.05, meal * 0.1) * dt
 	var take = minf(bite, float(c["meat"]))
 	c["meat"] = float(c["meat"]) - take
+	var e0 = a_energy[s]
 	a_energy[s] = minf(1.0, a_energy[s] + take / maxf(0.05, meal))
+	tally.add_diet(si, NatureTally.DIET_X + int(c["sp"]), a_energy[s] - e0)
+	tally.meat_eaten[si] += take
+	tally.carc_eaten += take
 	if a_energy[s] > 0.97:
 		_rest(s)
 		a_think[s] = p_think[si] * 3
@@ -1532,16 +1559,20 @@ func _stalk(s: int) -> void:
 	var si = a_sp[s]
 	var ts = slot_of.get(a_tgt[s], -1)
 	if ts < 0 or a_timer[s] <= 0:
+		tally.add_abandon(si, NatureTally.AB_TARGET_GONE if ts < 0 else NatureTally.AB_STALK_TIMEOUT)
 		_rest(s)
 		a_think[s] = p_think[si] * 2
 		return
 	if not _reachable_prey(s, ts) or (p_hab[si] == HB.LAND and land.water[_tile(a_x[s], a_y[s])] > 0):
+		tally.add_abandon(si, NatureTally.AB_UNREACHABLE)
 		a_state[s] = ST.IDLE
 		a_think[s] = mini(a_think[s], 2)
 		return
 	var d = Vector2(a_x[ts] - a_x[s], a_y[ts] - a_y[s]).length()
 	if d <= 3.5:
 		_stat(si, "rush")
+		tally.rush[si] += 1
+		tally.pp_attempt[si * S + a_sp[ts]] += 1
 		a_state[s] = ST.HUNT
 		a_rush[s] = 1 if rng.randf() < _hunt_odds(s, ts) else 0
 		a_timer[s] = 40 if a_rush[s] == 1 else 14
@@ -1556,6 +1587,7 @@ func _chase(s: int) -> void:
 	var si = a_sp[s]
 	var ts = slot_of.get(a_tgt[s], -1)
 	if ts < 0 or a_timer[s] <= 0:
+		tally.add_abandon(si, NatureTally.AB_TARGET_GONE if ts < 0 else NatureTally.AB_RUSH_FAILED)
 		_rest(s)
 		a_think[s] = p_think[si] * (1 if p_ambush[si] == 1 else 4)   # rest after a failed chase
 		return
@@ -1583,6 +1615,7 @@ func _chase(s: int) -> void:
 	if not _reachable_prey(s, ts) or (p_hab[si] == HB.LAND and land.water[_tile(a_x[s], a_y[s])] > 0):
 		# the prey reached water (or other ground the hunter can't follow): give up,
 		# whatever the odds were at the start of the rush
+		tally.add_abandon(si, NatureTally.AB_UNREACHABLE)
 		a_rush[s] = 0
 		a_timer[s] = 0
 		a_state[s] = ST.IDLE
@@ -1634,6 +1667,8 @@ func _attack(s: int, ts: int) -> void:
 	if a_rush[s] == 1 or (p_ambush[si] == 1 and rng.randf() < _hunt_odds(s, ts)):
 		var cid = a_id[ts]
 		_stat(si, "kill")
+		tally.kill[si] += 1
+		tally.pp_kill[si * S + oi] += 1
 		_die(ts, C.PREDATION, a_id[s])
 		a_state[s] = ST.EAT
 		a_carc[s] = carc.size() - 1 if carc.size() > 0 and int(carc[carc.size() - 1]["id"]) == cid else -1
@@ -1652,6 +1687,7 @@ func _attack(s: int, ts: int) -> void:
 				return
 		_flee_from(ts, Vector2(a_x[s], a_y[s]), 8)
 		a_timer[s] = 0
+		tally.add_abandon(si, NatureTally.AB_RUSH_FAILED)
 
 
 # =====================================================================================
@@ -1669,7 +1705,9 @@ func _metabolism(s: int, dt: float) -> void:
 	if _nursing(s):
 		var ms = slot_of.get(a_mother[s], -1)
 		if ms >= 0 and a_energy[ms] > 0.25:
+			var e0 = a_energy[s]
 			a_energy[s] = minf(1.0, a_energy[s] + c * 1.5)
+			tally.add_diet(si, NatureTally.DIET_NURSE, a_energy[s] - e0)
 			a_hydr[s] = minf(1.0, a_hydr[s] + p_thirst[si] / tpd * 1.2 * dt)
 			a_energy[ms] -= c * 0.6
 	a_energy[s] -= c
@@ -1720,6 +1758,8 @@ func _die(s: int, cause: int, killer: int) -> void:
 	r_killer[id] = killer
 	deaths_total += 1
 	deaths_by[cause] += 1
+	tally.deaths[si] += 1
+	tally.cause[si * tally.NC + cause] += 1
 	_stat(si, "died_" + CAUSE_WORD[cause].get_slice(" ", 0))
 	season_deaths[si] += 1
 	season_cause[cause] += 1
@@ -1738,6 +1778,8 @@ func _die(s: int, cause: int, killer: int) -> void:
 				a_x[ks] = cx
 				a_y[ks] = cy
 		carc.append({"id": id, "sp": si, "x": cx, "y": cy, "meat": m * 0.6, "mass": m, "day": day_f()})
+		tally.carc_created += m * 0.6
+		tally.carc_n += 1
 	var where = land.region_name(_tile(a_x[s], a_y[s]))
 	var txt: String
 	if cause == C.PREDATION:
@@ -1791,10 +1833,14 @@ func _daily() -> void:
 	var remap := {}
 	for ci in carc.size():
 		var c = carc[ci]
+		var m0 = float(c["meat"])
 		c["meat"] = float(c["meat"]) - float(c["mass"]) * 0.06
 		if c["meat"] > 0.0 and d - float(c["day"]) < 14.0:
 			remap[ci] = keep.size()
 			keep.append(c)
+			tally.carc_decayed += m0 - float(c["meat"])
+		else:
+			tally.carc_decayed += maxf(0.0, m0)
 	if keep.size() != carc.size():
 		carc = keep
 		for s in n:
@@ -1850,6 +1896,7 @@ func _immigration() -> void:
 				g_leader[gid] = id
 			ids.append(id)
 			pop[si] += 1
+			tally.arrivals[si] += 1
 		if extinct[si] == 1:
 			extinct[si] = 0
 		var nm = sdata[si]["name"].to_lower()
@@ -1860,11 +1907,14 @@ func _give_birth(s: int) -> void:
 	var si = a_sp[s]
 	a_preg[s] = -1.0
 	if a_energy[s] < 0.15:
+		tally.miscarriages[si] += 1
 		_commit("miscarry", "%s lost a pregnancy (starving)" % name_of(a_id[s]), [a_id[s]], false)
 		return
 	var alive_n = slot_of.size()
 	if alive_n >= cfg.max_animals:
+		tally.cap_blocked[si] += 1
 		if not cap_reached:
+			tally.cap_hits += 1
 			cap_reached = true
 			_commit("cap", "Population limit (%d animals) reached: births are paused until numbers fall" % cfg.max_animals, [], true)
 		return
@@ -1889,12 +1939,14 @@ func _give_birth(s: int) -> void:
 		a_hy[cs] = a_hy[s]
 		born.append(id)
 		births_total += 1
+		tally.births[si] += 1
 		season_births[si] += 1
 		pop[si] += 1
 		if pop[si] > pop_peak[si]:
 			pop_peak[si] = pop[si]
 	a_lastb[s] = day_f()
 	a_energy[s] -= 0.1
+	tally.litters[si] += 1
 	if not kids.has(mid):
 		kids[mid] = []
 	kids[mid].append_array(born)
@@ -1984,6 +2036,21 @@ func _commit(kind: String, text: String, ids: Array, significant: bool, extra: D
 		if h.size() > HIST_CAP:
 			# keep the birth record, drop the oldest routine entry
 			h.remove_at(1 if h.size() > 1 else 0)
+
+
+## Heritable trait names (research telemetry and the inspector).
+func trait_names() -> Array:
+	return ["size", "speed", "drought"]
+
+
+## Expressed value of trait k for a living slot.
+func trait_of_slot(s: int, k: int) -> float:
+	return [a_gsize[s], a_gspeed[s], a_gdry[s]][k]
+
+
+## Recorded (birth) value of trait k for any id.
+func trait_of_record(id: int, k: int) -> float:
+	return r_genes[id * 3 + k]
 
 
 func drain_events() -> Array:
